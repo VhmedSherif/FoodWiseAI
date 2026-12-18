@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+venv/
+.env
+.DS_Store
+
+# Raw data: keep these in Google Drive / Colab only
+data/*
+!data/README.md
+*.zip
+*.7z
+*.tar
+*.gz
+**/Original Image/
+**/Augmented Image/
+
+# CSVs are ignored by default; only small, curated outputs are allowed
+*.csv
+!outputs/**/*.csv
+outputs/**/*raw*.csv
+outputs/**/*full*.csv
+
+# Heavy model weights: download them from Colab for local use, but do not push
+artifacts/*.keras
+artifacts/*.h5
+artifacts/*.joblib
+artifacts/*.pkl
+artifacts/*.pt
+artifacts/*.pth
+artifacts/*.onnx
+
+# Power BI local/cache files and secrets
+**/localSettings.json
+**/cache.abf
+*.pbit.local
+*.pbip.local
+.streamlit/secrets.toml
