@@ -47,7 +47,7 @@ nti_ai_business_project/
 1. Clone or upload this project to Colab at **`/content/nti_ai_business_project`**. For example, after creating your GitHub repository:
 
    ```python
-   !git clone https://github.com/YOUR_USERNAME/YOUR_REPOSITORY.git /content/nti_ai_business_project
+   !git clone https://github.com/VhmedSherif/FoodWiseAI.git /content/nti_ai_business_project
    ```
 
 2. Open `notebooks/01_EDA_M5.ipynb` in Colab and run cells top to bottom. The mount cell searches `/content/drive` for the raw filenames.
@@ -94,16 +94,13 @@ Missing exports or weights produce setup instructions rather than fake results. 
 4. Build exactly the four pages in `powerbi/dashboard_guide.md`.
 5. Replace the illustrative scenario assumptions with real operating values before discussing waste savings.
 
-## Publish to GitHub
+## GitHub repository
 
-The Arena GitHub connector is not offered in this environment, so no remote push has been claimed. After creating an empty GitHub repository, run these commands from the project folder with your own authenticated Git session:
+The project is published at **https://github.com/VhmedSherif/FoodWiseAI**. To publish future changes from an authenticated Git session:
 
 ```bash
-git init
 git add .
-git commit -m "Add NTI AI business end-to-end project"
-git branch -M main
-git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPOSITORY.git
+git commit -m "Update FoodWiseAI project"
 git push -u origin main
 ```
 
