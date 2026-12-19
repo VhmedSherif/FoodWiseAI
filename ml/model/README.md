@@ -1,6 +1,6 @@
 # ML Trained Model (`ml/model/`)
 
-ارفع هنا أفضل موديل متدرب محفوظ بـ `joblib`:
-- `best_ml_model.joblib` (يُفضل حفظ الـ `Pipeline` كاملة شاملة الـ Preprocessing).
+Upload the serialized best forecasting pipeline here:
+- `best_ml_model.joblib` (save the complete pipeline including preprocessing).
 
-> ملاحظة: إذا كان حجم الملف أكبر من `95 MB`، لا ترفعه مباشرةً على GitHub، بل ارفعه على Google Drive (Anyone with the link) وضع الرابط هنا ليقوم تطبيق Streamlit بتحميله تلقائياً.
+Note: If the file exceeds `95 MB`, upload it to cloud storage with link sharing enabled and paste the download link in this `README.md`.
