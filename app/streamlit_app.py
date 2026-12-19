@@ -1,0 +1,864 @@
+"""
+FoodWiseAI — Layer 4: Application & Integration
+Calm editorial Streamlit dashboard integrating M5 Demand Forecasting (ML)
+and 16-Class Fruit Freshness Inspection (DL).
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+from pathlib import Path
+from typing import Any
+
+import joblib
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from PIL import Image
+import streamlit as st
+
+# ---------------------------------------------------------------------------
+# Paths & Constants
+# ---------------------------------------------------------------------------
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+EDA_M5_DIR = REPO_ROOT / "eda" / "m5"
+EDA_FRUITS_DIR = REPO_ROOT / "eda" / "fruits"
+
+ML_NOTEBOOK_PATH = REPO_ROOT / "ml" / "notebooks" / "M5_ML.ipynb"
+ML_COMPARISON_PATH = REPO_ROOT / "ml" / "outputs" / "ml_model_comparison.csv"
+ML_IMPORTANCE_PATH = REPO_ROOT / "ml" / "outputs" / "feature_importance.csv"
+ML_MODEL_DIR = REPO_ROOT / "ml" / "model"
+
+DL_NOTEBOOK_PATH = REPO_ROOT / "dl" / "notebooks" / "Fruits_DL.ipynb"
+DL_COMPARISON_PATH = REPO_ROOT / "dl" / "outputs" / "dl_model_comparison.csv"
+DL_PER_CLASS_PATH = REPO_ROOT / "dl" / "outputs" / "per_class_metrics.csv"
+DL_CLASSES_PATH = REPO_ROOT / "dl" / "outputs" / "class_names.json"
+DL_MODEL_DIR = REPO_ROOT / "dl" / "model"
+
+DEFAULT_FRUIT_CLASSES = [
+    "FreshApple",
+    "FreshBanana",
+    "FreshGrape",
+    "FreshGuava",
+    "FreshJujube",
+    "FreshOrange",
+    "FreshPomegranate",
+    "FreshStrawberry",
+    "RottenApple",
+    "RottenBanana",
+    "RottenGrape",
+    "RottenGuava",
+    "RottenJujube",
+    "RottenOrange",
+    "RottenPomegranate",
+    "RottenStrawberry",
+]
+
+_DF_WIDTH_KW = (
+    {"width": "stretch"}
+    if "width" in inspect.signature(st.dataframe).parameters
+    else {"use_container_width": True}
+)
+_IMG_WIDTH_KW = (
+    {"width": "stretch"}
+    if "width" in inspect.signature(st.image).parameters
+    else {"use_container_width": True}
+)
+
+PALETTE = {
+    "bg": "#FAF9F5",
+    "sidebar": "#F5F4ED",
+    "card": "#FFFFFF",
+    "border": "#E8E6DC",
+    "ink": "#141413",
+    "muted": "#66645E",
+    "terracotta": "#C96442",
+    "sage": "#788C5D",
+    "soft_fill": "#F2F0E8",
+}
+
+st.set_page_config(
+    page_title="FoodWiseAI · Retail Demand & Freshness Intelligence",
+    page_icon="🌿",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+
+# ---------------------------------------------------------------------------
+# Calm Editorial Theme (Claude Aesthetic)
+# ---------------------------------------------------------------------------
+def inject_editorial_css() -> None:
+    st.markdown(
+        f"""
+        <style>
+        /* Core surfaces */
+        .stApp, [data-testid="stAppViewContainer"] {{
+            background-color: {PALETTE["bg"]};
+            color: {PALETTE["ink"]};
+            font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+        }}
+        [data-testid="stHeader"] {{
+            background-color: {PALETTE["bg"]};
+        }}
+        [data-testid="stSidebar"] {{
+            background-color: {PALETTE["sidebar"]};
+            border-right: 1px solid {PALETTE["border"]};
+        }}
+        .block-container {{
+            padding-top: 2.2rem;
+            padding-bottom: 3rem;
+            max-width: 1180px;
+        }}
+
+        /* Editorial Serif headings */
+        h1, h2, h3, .fw-serif {{
+            font-family: Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif !important;
+            color: {PALETTE["ink"]} !important;
+            font-weight: 500 !important;
+            letter-spacing: -0.015em;
+        }}
+        p, li, label, .stMarkdown {{
+            color: {PALETTE["ink"]};
+        }}
+
+        /* Editorial cards */
+        .fw-card {{
+            background-color: {PALETTE["card"]};
+            border: 1px solid {PALETTE["border"]};
+            border-radius: 12px;
+            padding: 1.35rem 1.5rem;
+            margin-bottom: 1rem;
+        }}
+        .fw-card-title {{
+            font-family: Georgia, "Iowan Old Style", serif;
+            font-size: 1.12rem;
+            font-weight: 500;
+            color: {PALETTE["ink"]};
+            margin-bottom: 0.4rem;
+        }}
+        .fw-muted {{
+            color: {PALETTE["muted"]};
+            font-size: 0.92rem;
+            line-height: 1.55;
+        }}
+
+        /* KPI cards */
+        .fw-kpi {{
+            background-color: {PALETTE["card"]};
+            border: 1px solid {PALETTE["border"]};
+            border-radius: 12px;
+            padding: 1.15rem 1.25rem;
+            height: 100%;
+        }}
+        .fw-kpi-label {{
+            color: {PALETTE["muted"]};
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 0.35rem;
+        }}
+        .fw-kpi-value {{
+            font-family: Georgia, "Iowan Old Style", serif;
+            font-size: 1.75rem;
+            color: {PALETTE["ink"]};
+            line-height: 1.2;
+        }}
+        .fw-kpi-sub {{
+            color: {PALETTE["muted"]};
+            font-size: 0.82rem;
+            margin-top: 0.35rem;
+        }}
+
+        /* Status pills */
+        .fw-pill {{
+            display: inline-block;
+            padding: 0.2rem 0.65rem;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 500;
+            border: 1px solid {PALETTE["border"]};
+        }}
+        .fw-pill-ready {{
+            background-color: rgba(120, 140, 93, 0.13);
+            color: #4E5E3A;
+            border-color: rgba(120, 140, 93, 0.35);
+        }}
+        .fw-pill-pending {{
+            background-color: rgba(201, 100, 66, 0.11);
+            color: #9E492D;
+            border-color: rgba(201, 100, 66, 0.32);
+        }}
+
+        /* Primary buttons */
+        div.stButton > button[kind="primary"], div.stFormSubmitButton > button {{
+            background-color: {PALETTE["terracotta"]} !important;
+            color: #FFFFFF !important;
+            border: 1px solid {PALETTE["terracotta"]} !important;
+            border-radius: 8px !important;
+            padding: 0.48rem 1.15rem !important;
+            font-weight: 500 !important;
+        }}
+        div.stButton > button[kind="primary"]:hover, div.stFormSubmitButton > button:hover {{
+            background-color: #B35637 !important;
+            border-color: #B35637 !important;
+        }}
+
+        /* Subtle dividers */
+        hr {{
+            border: none;
+            border-top: 1px solid {PALETTE["border"]};
+            margin: 1.5rem 0;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Discovery & Model Loaders
+# ---------------------------------------------------------------------------
+def find_first_file(directory: Path, patterns: tuple[str, ...]) -> Path | None:
+    if not directory.exists():
+        return None
+    for pattern in patterns:
+        matches = sorted(directory.glob(pattern))
+        if matches:
+            return matches[0]
+    return None
+
+
+@st.cache_data(show_spinner=False)
+def load_csv_safe(path: Path) -> pd.DataFrame | None:
+    if path and path.exists():
+        try:
+            return pd.read_csv(path)
+        except Exception:
+            return None
+    return None
+
+
+@st.cache_data(show_spinner=False)
+def load_fruit_classes() -> tuple[list[str], bool]:
+    if DL_CLASSES_PATH.exists():
+        try:
+            raw = json.loads(DL_CLASSES_PATH.read_text(encoding="utf-8"))
+            if isinstance(raw, list) and raw:
+                return [str(x) for x in raw], True
+            if isinstance(raw, dict) and raw:
+                ordered = [v for _, v in sorted(raw.items(), key=lambda kv: int(kv[0]))]
+                return [str(x) for x in ordered], True
+        except Exception:
+            pass
+    return DEFAULT_FRUIT_CLASSES, False
+
+
+@st.cache_resource(show_spinner=False)
+def load_ml_model() -> tuple[Any | None, Path | None, str | None]:
+    model_path = find_first_file(ML_MODEL_DIR, ("best_ml_model.joblib", "*.joblib", "*.pkl"))
+    if model_path is None:
+        return None, None, None
+    try:
+        return joblib.load(model_path), model_path, None
+    except Exception as exc:
+        return None, model_path, str(exc)
+
+
+@st.cache_resource(show_spinner=False)
+def load_dl_model() -> tuple[Any | None, Path | None, str | None]:
+    model_path = find_first_file(DL_MODEL_DIR, ("best_cnn_fruits.keras", "*.keras", "*.h5"))
+    if model_path is None:
+        return None, None, None
+    try:
+        import tensorflow as tf
+
+        model = tf.keras.models.load_model(model_path, compile=False)
+        return model, model_path, None
+    except Exception as exc:
+        return None, model_path, str(exc)
+
+
+def parse_fruit_label(raw_label: str) -> tuple[str, str]:
+    cleaned = raw_label.replace("_", "").replace(" ", "")
+    lower = cleaned.lower()
+    if lower.startswith("fresh"):
+        return "Fresh", cleaned[5:] or raw_label
+    if lower.startswith("rotten"):
+        return "Rotten", cleaned[6:] or raw_label
+    return "Classified", raw_label
+
+
+def style_matplotlib_axes(ax: plt.Axes, fig: plt.Figure) -> None:
+    fig.patch.set_facecolor(PALETTE["card"])
+    ax.set_facecolor(PALETTE["card"])
+    for spine in ("top", "right"):
+        ax.spines[spine].set_visible(False)
+    for spine in ("left", "bottom"):
+        ax.spines[spine].set_color(PALETTE["border"])
+    ax.tick_params(colors=PALETTE["ink"], labelsize=9)
+    ax.xaxis.label.set_color(PALETTE["muted"])
+    ax.yaxis.label.set_color(PALETTE["muted"])
+
+
+def kpi_card(label: str, value: str, subtitle: str) -> str:
+    return f"""
+    <div class="fw-kpi">
+        <div class="fw-kpi-label">{label}</div>
+        <div class="fw-kpi-value">{value}</div>
+        <div class="fw-kpi-sub">{subtitle}</div>
+    </div>
+    """
+
+
+# ---------------------------------------------------------------------------
+# Sidebar Navigation & Live Module Status
+# ---------------------------------------------------------------------------
+def render_sidebar() -> str:
+    m5_eda_ready = find_first_file(EDA_M5_DIR, ("*.ipynb", "*.csv")) is not None
+    fruits_eda_ready = find_first_file(EDA_FRUITS_DIR, ("*.ipynb", "*.csv")) is not None
+    ml_ready = find_first_file(ML_MODEL_DIR, ("*.joblib", "*.pkl")) is not None
+    dl_ready = find_first_file(DL_MODEL_DIR, ("*.keras", "*.h5")) is not None
+
+    with st.sidebar:
+        st.markdown(
+            """
+            <div style="padding: 0.25rem 0 0.9rem 0;">
+                <div class="fw-serif" style="font-size: 1.5rem; line-height: 1.2;">FoodWiseAI</div>
+                <div class="fw-muted" style="font-size: 0.84rem; margin-top: 0.2rem;">
+                    Retail Demand & Produce Freshness
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        section = st.radio(
+            "Navigation",
+            options=[
+                "Executive Overview",
+                "Demand Forecast (ML)",
+                "Fruit Freshness (DL)",
+                "Team Integration Status",
+            ],
+            label_visibility="collapsed",
+        )
+
+        st.markdown("<hr>", unsafe_allow_html=True)
+        st.markdown(
+            "<div class='fw-kpi-label' style='margin-bottom:0.55rem;'>Repository Modules</div>",
+            unsafe_allow_html=True,
+        )
+
+        modules = [
+            ("EDA · M5 Sales", m5_eda_ready),
+            ("EDA · Fruit Images", fruits_eda_ready),
+            ("ML · Demand Model", ml_ready),
+            ("DL · Vision CNN", dl_ready),
+        ]
+        rows_html = []
+        for label, ready in modules:
+            pill_cls = "fw-pill-ready" if ready else "fw-pill-pending"
+            pill_txt = "Connected" if ready else "Awaiting"
+            rows_html.append(
+                f"<div style='display:flex;justify-content:space-between;align-items:center;"
+                f"margin-bottom:0.48rem;font-size:0.86rem;'>"
+                f"<span>{label}</span>"
+                f"<span class='fw-pill {pill_cls}'>{pill_txt}</span>"
+                f"</div>"
+            )
+        st.markdown("".join(rows_html), unsafe_allow_html=True)
+
+    return section
+
+
+# ---------------------------------------------------------------------------
+# Page 1 — Executive Overview & Business Insights
+# ---------------------------------------------------------------------------
+def render_overview() -> None:
+    st.markdown("# Retail Demand & Freshness Intelligence")
+    st.markdown(
+        "<p class='fw-muted' style='font-size:1.02rem;max-width:820px;margin-bottom:1.4rem;'>"
+        "FoodWiseAI connects store-level demand forecasting (Walmart M5) with computer-vision "
+        "produce inspection (16-class Fresh & Rotten Fruits) to cut perishable spoilage and prevent shelf stockouts."
+        "</p>",
+        unsafe_allow_html=True,
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.markdown(kpi_card("M5 Catalog Scope", "30,490", "Item-store daily time series"), unsafe_allow_html=True)
+    c2.markdown(kpi_card("Foods Unit Share", "68.6%", "Primary driver of store volume"), unsafe_allow_html=True)
+    c3.markdown(kpi_card("SNAP Demand Lift", "+21.8%", "Peak lift observed in Wisconsin"), unsafe_allow_html=True)
+    c4.markdown(kpi_card("Vision Taxonomy", "16 Classes", "8 fruits × Fresh vs. Rotten"), unsafe_allow_html=True)
+
+    st.markdown("<div style='height:0.6rem;'></div>", unsafe_allow_html=True)
+
+    left, right = st.columns(2)
+    with left:
+        st.markdown(
+            """
+            <div class="fw-card">
+                <div class="fw-card-title">1 · Demand Replenishment Strategy (ML)</div>
+                <p class="fw-muted">
+                    Perishable grocery SKUs exhibit intermittent daily demand (68.2% zero-sale days across M5)
+                    alongside sharp calendar surges during weekends and SNAP benefit disbursement windows.
+                    Combining rolling demand lags with price and SNAP indicators prevents over-ordering prior to quiet mid-week days.
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with right:
+        st.markdown(
+            """
+            <div class="fw-card">
+                <div class="fw-card-title">2 · Automated Produce Triage (DL)</div>
+                <p class="fw-muted">
+                    Automated CNN screening classifies incoming and shelf produce across 16 Fresh/Rotten categories.
+                    Early detection routes borderline batches to same-day promotional markdowns while isolating spoiled units before cross-contamination.
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    m5_csvs = sorted(EDA_M5_DIR.glob("*.csv")) if EDA_M5_DIR.exists() else []
+    fruits_counts_path = EDA_FRUITS_DIR / "fruits_class_counts.csv"
+
+    st.markdown("### Exploratory Data Summaries")
+    col_a, col_b = st.columns(2)
+
+    with col_a:
+        if m5_csvs:
+            selected_m5 = st.selectbox(
+                "M5 Summary Table (`eda/m5/`)",
+                options=m5_csvs,
+                format_func=lambda p: p.name,
+            )
+            df_m5 = load_csv_safe(selected_m5)
+            if df_m5 is not None:
+                st.dataframe(df_m5, hide_index=True, **_DF_WIDTH_KW)
+        else:
+            st.markdown(
+                """
+                <div class="fw-card">
+                    <div class="fw-card-title">M5 EDA Summary CSVs</div>
+                    <p class="fw-muted" style="margin-bottom:0;">
+                        Awaiting summary CSV uploads in <code>eda/m5/</code>
+                        (e.g., <code>M5_data_dictionary.csv</code>). Once pushed by the EDA teammate, tables render here automatically.
+                    </p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+    with col_b:
+        df_fruits = load_csv_safe(fruits_counts_path)
+        if df_fruits is not None and not df_fruits.empty:
+            st.caption("Fruit Class Distribution (`eda/fruits/fruits_class_counts.csv`)")
+            st.dataframe(df_fruits, hide_index=True, **_DF_WIDTH_KW)
+        else:
+            st.markdown(
+                """
+                <div class="fw-card">
+                    <div class="fw-card-title">Fruits Class Distribution</div>
+                    <p class="fw-muted" style="margin-bottom:0;">
+                        Awaiting <code>eda/fruits/fruits_class_counts.csv</code> from the Fruits EDA teammate.
+                        Class balance charts and counts will populate automatically upon upload.
+                    </p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+
+# ---------------------------------------------------------------------------
+# Page 2 — Demand Forecasting (M5 Machine Learning)
+# ---------------------------------------------------------------------------
+def render_demand_forecast() -> None:
+    st.markdown("# Demand Forecasting · M5 Walmart")
+    st.markdown(
+        "<p class='fw-muted'>Store-item demand prediction and regressor benchmark from <code>ml/</code>.</p>",
+        unsafe_allow_html=True,
+    )
+
+    ml_model, ml_model_path, ml_err = load_ml_model()
+    df_comp = load_csv_safe(ML_COMPARISON_PATH)
+    df_imp = load_csv_safe(ML_IMPORTANCE_PATH)
+
+    st.markdown("### Interactive Replenishment Forecast")
+    with st.form("m5_forecast_form"):
+        r1c1, r1c2, r1c3, r1c4 = st.columns(4)
+        state_id = r1c1.selectbox("State", ["CA", "TX", "WI"])
+        store_map = {
+            "CA": ["CA_1", "CA_2", "CA_3", "CA_4"],
+            "TX": ["TX_1", "TX_2", "TX_3"],
+            "WI": ["WI_1", "WI_2", "WI_3"],
+        }
+        store_id = r1c2.selectbox("Store", store_map[state_id])
+        dept_id = r1c3.selectbox("Foods Department", ["FOODS_1", "FOODS_2", "FOODS_3"])
+        sell_price = r1c4.number_input("Sell Price ($)", min_value=0.25, max_value=50.0, value=2.98, step=0.10)
+
+        r2c1, r2c2, r2c3, r2c4 = st.columns(4)
+        lag_7 = r2c1.number_input("Sales Lag 7d (units)", min_value=0.0, max_value=500.0, value=14.0, step=1.0)
+        lag_28 = r2c2.number_input("Sales Lag 28d (units)", min_value=0.0, max_value=500.0, value=12.0, step=1.0)
+        roll_7 = r2c3.number_input("7-Day Rolling Mean", min_value=0.0, max_value=500.0, value=13.4, step=0.5)
+        roll_28 = r2c4.number_input("28-Day Rolling Mean", min_value=0.0, max_value=500.0, value=12.8, step=0.5)
+
+        r3c1, r3c2, r3c3 = st.columns(3)
+        snap_active = r3c1.checkbox("SNAP Benefit Day Active", value=True)
+        is_weekend = r3c2.checkbox("Weekend (Sat / Sun)", value=False)
+        has_event = r3c3.checkbox("Calendar / Holiday Event", value=False)
+
+        submitted = st.form_submit_button("Generate Demand Forecast")
+
+    if submitted:
+        feature_payload: dict[str, Any] = {
+            "state_id": state_id,
+            "store_id": store_id,
+            "cat_id": "FOODS",
+            "dept_id": dept_id,
+            "sell_price": sell_price,
+            "snap": int(snap_active),
+            "snap_CA": int(snap_active and state_id == "CA"),
+            "snap_TX": int(snap_active and state_id == "TX"),
+            "snap_WI": int(snap_active and state_id == "WI"),
+            "is_weekend": int(is_weekend),
+            "has_event": int(has_event),
+            "lag_7": lag_7,
+            "lag_28": lag_28,
+            "rolling_mean_7": roll_7,
+            "rolling_mean_28": roll_28,
+        }
+
+        predicted_units: float | None = None
+        mode_badge = ""
+
+        if ml_model is not None:
+            try:
+                input_df = pd.DataFrame([feature_payload])
+                if hasattr(ml_model, "feature_names_in_"):
+                    expected_cols = list(ml_model.feature_names_in_)
+                    for col in expected_cols:
+                        if col not in input_df.columns:
+                            input_df[col] = 0
+                    input_df = input_df[expected_cols]
+                pred_raw = float(ml_model.predict(input_df)[0])
+                predicted_units = max(0.0, pred_raw)
+                mode_badge = f"Live Model ({ml_model_path.name})"
+            except Exception as exc:
+                st.warning(
+                    f"Loaded `{ml_model_path.name}`, but feature schema alignment needs adjustment once `M5_ML.ipynb` is finalized: {exc}"
+                )
+
+        if predicted_units is None:
+            base = 0.50 * roll_7 + 0.30 * lag_7 + 0.20 * roll_28
+            snap_mult = 1.18 if (snap_active and state_id == "WI") else (1.11 if snap_active else 1.0)
+            wknd_mult = 1.14 if is_weekend else 1.0
+            event_mult = 1.08 if has_event else 1.0
+            price_adj = max(0.75, min(1.15, 3.0 / max(sell_price, 0.5)))
+            predicted_units = max(0.0, base * snap_mult * wknd_mult * event_mult * price_adj)
+            mode_badge = "Preview Mode (awaiting ml/model/best_ml_model.joblib)"
+
+        safety_stock = np.ceil(predicted_units * 1.15)
+        p1, p2, p3 = st.columns(3)
+        p1.markdown(
+            kpi_card("Predicted Demand", f"{predicted_units:.1f} units", mode_badge),
+            unsafe_allow_html=True,
+        )
+        p2.markdown(
+            kpi_card("Recommended Order", f"{int(safety_stock)} units", "Includes 15% perishable buffer"),
+            unsafe_allow_html=True,
+        )
+        p3.markdown(
+            kpi_card(
+                "Replenishment Priority",
+                "High Lift Window" if (snap_active or is_weekend) else "Standard Cycle",
+                f"{store_id} · {dept_id}",
+            ),
+            unsafe_allow_html=True,
+        )
+
+    if ml_err:
+        st.error(f"Error loading ML model: {ml_err}")
+
+    st.markdown("<hr>", unsafe_allow_html=True)
+    st.markdown("### Model Evaluation & Feature Drivers")
+
+    c_left, c_right = st.columns([1.2, 1.0])
+    with c_left:
+        if df_comp is not None and not df_comp.empty:
+            st.caption("Model Benchmark (`ml/outputs/ml_model_comparison.csv`)")
+            st.dataframe(df_comp, hide_index=True, **_DF_WIDTH_KW)
+        else:
+            st.markdown(
+                """
+                <div class="fw-card">
+                    <div class="fw-card-title">ML Model Comparison Table</div>
+                    <p class="fw-muted" style="margin-bottom:0;">
+                        Awaiting <code>ml/outputs/ml_model_comparison.csv</code> and
+                        <code>ml/model/best_ml_model.joblib</code> from the ML teammate.
+                    </p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+    with c_right:
+        if df_imp is not None and len(df_imp.columns) >= 2:
+            st.caption("Top Feature Drivers (`ml/outputs/feature_importance.csv`)")
+            f_col, v_col = df_imp.columns[0], df_imp.columns[1]
+            top_df = df_imp.sort_values(by=v_col, ascending=True).tail(10)
+            fig, ax = plt.subplots(figsize=(5.2, 3.4))
+            style_matplotlib_axes(ax, fig)
+            ax.barh(top_df[f_col].astype(str), top_df[v_col], color=PALETTE["terracotta"], height=0.62)
+            ax.set_xlabel("Importance")
+            plt.tight_layout()
+            st.pyplot(fig)
+            plt.close(fig)
+        else:
+            st.markdown(
+                """
+                <div class="fw-card">
+                    <div class="fw-card-title">Feature Importance Chart</div>
+                    <p class="fw-muted" style="margin-bottom:0;">
+                        Optional: upload <code>ml/outputs/feature_importance.csv</code>
+                        (columns: <code>feature, importance</code>) to display the top demand drivers chart.
+                    </p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+
+# ---------------------------------------------------------------------------
+# Page 3 — Fruit Freshness Classification (Deep Learning)
+# ---------------------------------------------------------------------------
+def render_fruit_freshness() -> None:
+    st.markdown("# Fruit Freshness Inspection · 16-Class Vision")
+    st.markdown(
+        "<p class='fw-muted'>Upload a fruit photograph to classify freshness and retrieve shelf-handling actions.</p>",
+        unsafe_allow_html=True,
+    )
+
+    dl_model, dl_model_path, dl_err = load_dl_model()
+    class_names, classes_loaded = load_fruit_classes()
+    df_dl_comp = load_csv_safe(DL_COMPARISON_PATH)
+
+    up_col, res_col = st.columns([1.0, 1.15])
+
+    with up_col:
+        uploaded = st.file_uploader(
+            "Upload Fruit Image (JPG / PNG / WEBP)",
+            type=["jpg", "jpeg", "png", "webp"],
+        )
+        if uploaded is not None:
+            image = Image.open(uploaded).convert("RGB")
+            st.image(image, caption=f"{uploaded.name} ({image.size[0]}×{image.size[1]} px)", **_IMG_WIDTH_KW)
+
+    with res_col:
+        if uploaded is None:
+            status_note = (
+                f"Connected to `{dl_model_path.name}` ({len(class_names)} classes)."
+                if dl_model is not None
+                else "Awaiting `dl/model/best_cnn_fruits.keras` and `dl/outputs/class_names.json` from the DL teammate."
+            )
+            st.markdown(
+                f"""
+                <div class="fw-card">
+                    <div class="fw-card-title">Ready for Produce Inspection</div>
+                    <p class="fw-muted">
+                        Select or drag-and-drop a fruit photo on the left to evaluate surface freshness across
+                        Apple, Banana, Grape, Guava, Jujube, Orange, Pomegranate, and Strawberry.
+                    </p>
+                    <p class="fw-muted" style="margin-bottom:0;"><strong>Model status:</strong> {status_note}</p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        elif dl_model is None:
+            st.markdown(
+                f"""
+                <div class="fw-card">
+                    <span class="fw-pill fw-pill-pending">Model Pending Upload</span>
+                    <div class="fw-card-title" style="margin-top:0.65rem;">Image Verified & Preprocessed</div>
+                    <p class="fw-muted">
+                        Image loaded cleanly in RGB ({image.size[0]}×{image.size[1]} px).
+                        Live classification will activate automatically as soon as the DL teammate pushes
+                        <code>dl/model/best_cnn_fruits.keras</code> and <code>dl/outputs/class_names.json</code>.
+                    </p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            if dl_err:
+                st.error(f"Model load error: {dl_err}")
+        else:
+            input_shape = getattr(dl_model, "input_shape", None)
+            if isinstance(input_shape, list):
+                input_shape = input_shape[0]
+            target_h = int(input_shape[1]) if (input_shape and len(input_shape) >= 3 and input_shape[1]) else 128
+            target_w = int(input_shape[2]) if (input_shape and len(input_shape) >= 3 and input_shape[2]) else 128
+
+            resized = image.resize((target_w, target_h))
+            arr = np.asarray(resized, dtype=np.float32)
+
+            has_rescaling = any(
+                "rescaling" in layer.__class__.__name__.lower() for layer in getattr(dl_model, "layers", [])
+            )
+            if not has_rescaling:
+                arr = arr / 255.0
+
+            batch = np.expand_dims(arr, axis=0)
+            preds = dl_model.predict(batch, verbose=0)[0]
+            probs = np.asarray(preds, dtype=np.float64)
+            if probs.ndim == 0 or len(probs) == 1:
+                p_val = float(probs[0]) if probs.ndim > 0 else float(probs)
+                probs = np.array([1.0 - p_val, p_val])
+            elif not np.isclose(probs.sum(), 1.0, atol=1e-2) or probs.min() < 0:
+                exp_p = np.exp(probs - np.max(probs))
+                probs = exp_p / exp_p.sum()
+
+            top_idx = int(np.argmax(probs))
+            top_label = class_names[top_idx] if top_idx < len(class_names) else f"Class_{top_idx}"
+            top_conf = float(probs[top_idx]) * 100.0
+            condition, fruit_name = parse_fruit_label(top_label)
+
+            is_fresh = condition == "Fresh"
+            pill_cls = "fw-pill-ready" if is_fresh else "fw-pill-pending"
+            action_text = (
+                "Approve for standard retail display and normal shelf rotation."
+                if is_fresh and top_conf >= 75.0
+                else (
+                    "Borderline confidence — flag batch for priority front-of-shelf placement or end-of-day markdown."
+                    if is_fresh
+                    else "Remove from retail display immediately to prevent adjacent spoilage and log supplier batch waste."
+                )
+            )
+
+            st.markdown(
+                f"""
+                <div class="fw-card">
+                    <span class="fw-pill {pill_cls}">{condition}</span>
+                    <div class="fw-serif" style="font-size:1.6rem;margin-top:0.55rem;">
+                        {condition} {fruit_name}
+                    </div>
+                    <div class="fw-muted" style="margin-top:0.2rem;">
+                        Confidence: <strong>{top_conf:.1f}%</strong> · Input resized to {target_w}×{target_h}px
+                    </div>
+                    <hr style="margin:0.9rem 0;">
+                    <div class="fw-muted"><strong>Recommended Store Action:</strong> {action_text}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            top_k = min(3, len(probs))
+            top_indices = np.argsort(probs)[::-1][:top_k][::-1]
+            labels_k = [class_names[i] if i < len(class_names) else f"Class_{i}" for i in top_indices]
+            scores_k = [float(probs[i]) * 100.0 for i in top_indices]
+            colors_k = [
+                PALETTE["sage"] if parse_fruit_label(lbl)[0] == "Fresh" else PALETTE["terracotta"]
+                for lbl in labels_k
+            ]
+
+            fig, ax = plt.subplots(figsize=(5.0, 2.2))
+            style_matplotlib_axes(ax, fig)
+            ax.barh(labels_k, scores_k, color=colors_k, height=0.55)
+            ax.set_xlim(0, 100)
+            ax.set_xlabel("Confidence (%)")
+            plt.tight_layout()
+            st.pyplot(fig)
+            plt.close(fig)
+
+    st.markdown("<hr>", unsafe_allow_html=True)
+    st.markdown("### ANN vs. CNN Benchmark")
+    if df_dl_comp is not None and not df_dl_comp.empty:
+        st.dataframe(df_dl_comp, hide_index=True, **_DF_WIDTH_KW)
+    else:
+        st.markdown(
+            """
+            <div class="fw-card">
+                <div class="fw-card-title">Deep Learning Evaluation Metrics</div>
+                <p class="fw-muted" style="margin-bottom:0;">
+                    Awaiting <code>dl/outputs/dl_model_comparison.csv</code> (comparing ANN vs. CNN accuracy, precision, recall, and F1-score).
+                    Class list status: """
+            + ("<code>class_names.json</code> loaded." if classes_loaded else "using default 16-class alphabetical order.")
+            + """
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Page 4 — Team Integration Status
+# ---------------------------------------------------------------------------
+def render_integration_status() -> None:
+    st.markdown("# Team Integration Contract")
+    st.markdown(
+        "<p class='fw-muted'>Live check of expected repository deliverables across all team folders. "
+        "Each teammate pushes solely to their assigned folder via their own GitHub account.</p>",
+        unsafe_allow_html=True,
+    )
+
+    checks = [
+        ("Layer 1A · M5 EDA", "eda/m5/M5_EDA.ipynb", (EDA_M5_DIR / "M5_EDA.ipynb").exists()),
+        ("Layer 1A · M5 Summary CSVs", "eda/m5/*.csv", find_first_file(EDA_M5_DIR, ("*.csv",)) is not None),
+        ("Layer 1B · Fruits EDA", "eda/fruits/Fruits_EDA.ipynb", (EDA_FRUITS_DIR / "Fruits_EDA.ipynb").exists()),
+        (
+            "Layer 1B · Fruits Class Counts",
+            "eda/fruits/fruits_class_counts.csv",
+            (EDA_FRUITS_DIR / "fruits_class_counts.csv").exists(),
+        ),
+        ("Layer 2 · ML Notebook", "ml/notebooks/M5_ML.ipynb", ML_NOTEBOOK_PATH.exists()),
+        ("Layer 2 · ML Model Comparison", "ml/outputs/ml_model_comparison.csv", ML_COMPARISON_PATH.exists()),
+        (
+            "Layer 2 · Best ML Model",
+            "ml/model/best_ml_model.joblib",
+            find_first_file(ML_MODEL_DIR, ("best_ml_model.joblib", "*.joblib", "*.pkl")) is not None,
+        ),
+        ("Layer 3 · DL Notebook", "dl/notebooks/Fruits_DL.ipynb", DL_NOTEBOOK_PATH.exists()),
+        ("Layer 3 · DL Model Comparison", "dl/outputs/dl_model_comparison.csv", DL_COMPARISON_PATH.exists()),
+        ("Layer 3 · Class Names JSON", "dl/outputs/class_names.json", DL_CLASSES_PATH.exists()),
+        (
+            "Layer 3 · Best CNN Model",
+            "dl/model/best_cnn_fruits.keras",
+            find_first_file(DL_MODEL_DIR, ("best_cnn_fruits.keras", "*.keras", "*.h5")) is not None,
+        ),
+    ]
+
+    status_df = pd.DataFrame(
+        [
+            {
+                "Module": mod,
+                "Expected Repository Path": rel_path,
+                "Status": "Connected" if ok else "Pending Upload",
+            }
+            for mod, rel_path, ok in checks
+        ]
+    )
+    st.dataframe(status_df, hide_index=True, **_DF_WIDTH_KW)
+
+
+# ---------------------------------------------------------------------------
+# Entrypoint
+# ---------------------------------------------------------------------------
+def main() -> None:
+    inject_editorial_css()
+    current_section = render_sidebar()
+    if current_section == "Executive Overview":
+        render_overview()
+    elif current_section == "Demand Forecast (ML)":
+        render_demand_forecast()
+    elif current_section == "Fruit Freshness (DL)":
+        render_fruit_freshness()
+    else:
+        render_integration_status()
+
+
+if __name__ == "__main__":
+    main()

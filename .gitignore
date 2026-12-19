@@ -1,40 +1,83 @@
-# Python
+# ==========================================
+# Python & Environment
+# ==========================================
 __pycache__/
 *.py[cod]
+*$py.class
 .ipynb_checkpoints/
 .venv/
 venv/
+env/
 .env
 .DS_Store
+Thumbs.db
+.streamlit/secrets.toml
 
-# Raw data: keep these in Google Drive / Colab only
-data/*
-!data/README.md
-*.zip
-*.7z
-*.tar
-*.gz
-**/Original Image/
-**/Augmented Image/
-
-# CSVs are ignored by default; only small, curated outputs are allowed
-*.csv
-!outputs/**/*.csv
-outputs/**/*raw*.csv
-outputs/**/*full*.csv
-
-# Heavy model weights: download them from Colab for local use, but do not push
-artifacts/*.keras
-artifacts/*.h5
-artifacts/*.joblib
-artifacts/*.pkl
-artifacts/*.pt
-artifacts/*.pth
-artifacts/*.onnx
-
-# Power BI local/cache files and secrets
+# ==========================================
+# Power BI local cache files (.pbix allowed)
+# ==========================================
 **/localSettings.json
 **/cache.abf
 *.pbit.local
 *.pbip.local
-.streamlit/secrets.toml
+
+# ==========================================
+# Raw Datasets, Images & Archives (ALWAYS BLOCKED)
+# Note: Notebooks (.ipynb), summary .csv/.json files,
+# and lightweight models (.joblib, .pkl, .keras, .h5) are allowed.
+# ==========================================
+data/
+raw_data/
+dataset/
+datasets/
+
+# Compressed archives
+*.zip
+*.7z
+*.tar
+*.gz
+*.rar
+
+# Raw Fruit Image folders & raw image dumps
+**/Original Image/
+**/Augmented Image/
+**/FreshApple/
+**/FreshBanana/
+**/FreshGrape/
+**/FreshGuava/
+**/FreshJujube/
+**/FreshOrange/
+**/FreshPomegranate/
+**/FreshStrawberry/
+**/RottenApple/
+**/RottenBanana/
+**/RottenGrape/
+**/RottenGuava/
+**/RottenJujube/
+**/RottenOrange/
+**/RottenPomegranate/
+**/RottenStrawberry/
+eda/fruits/**/*.jpg
+eda/fruits/**/*.jpeg
+eda/fruits/**/*.png
+eda/fruits/**/*.webp
+dl/**/*.jpg
+dl/**/*.jpeg
+dl/**/*.webp
+
+# Raw M5 Walmart Forecasting CSVs (blocked everywhere, even inside eda/ or ml/)
+**/sales_train_validation.csv
+**/sales_train_evaluation.csv
+**/sell_prices.csv
+**/calendar.csv
+**/sample_submission.csv
+
+# Heavy intermediate / prepared feature tables (blocked everywhere)
+**/M5_prepared.csv
+**/M5_prepared.parquet
+**/*_prepared.csv
+**/*_prepared.parquet
+**/*_raw.csv
+**/*_full.csv
+*.parquet
+*.feather

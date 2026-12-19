@@ -1,122 +1,94 @@
-# FoodWiseAI — NTI AI for Business End-to-End Project
+# FoodWiseAI — Retail Demand Forecasting & Produce Freshness Intelligence
 
-A course-aligned, student-readable project combining:
+End-to-end applied AI project (**NTI AI for Business**) combining store-level grocery demand forecasting on the **M5 Forecasting (Walmart)** dataset with automated 16-class fruit quality inspection on the **Fresh & Rotten Fruits** dataset inside a unified **Streamlit** web application.
 
-1. **M5 Walmart EDA** — sales, prices, states, stores, categories, seasonality, events, and SNAP.
-2. **Leakage-safe ML** — weekly item-store sales forecasting with five regressors, including XGBoost.
-3. **Fruit-quality DL** — original-image EDA and ANN/CNN/optimizer comparison across 16 classes.
-4. **Power BI + Streamlit** — four dashboard pages, small CSV exports, interactive forecasting, and CNN image prediction.
+---
 
-The code favors short notebooks and standard course libraries over framework boilerplate. See `COURSE_ALIGNMENT.md` for the requirement-by-requirement mapping.
+## Repository Structure
 
-## Important execution status
-
-- Raw data is **not included** and was **not downloaded locally**. The notebooks locate and read it from mounted Google Drive in Colab.
-- This environment has no direct Colab runtime connection. The notebooks are run-ready; real tables, charts, metrics, and weights are produced when you run them in Colab.
-- Local validation uses separate synthetic smoke fixtures only. These are not real M5/fruit results and are not included as project outputs.
-- The Power BI delivery is a four-page build specification plus DAX and CSV schemas. Creating a `.pbix` requires Power BI Desktop; no real dashboard performance is claimed without running the notebooks.
-
-## Repository structure
+Each module lives in an isolated folder so every team member pushes their own work independently without merge conflicts:
 
 ```text
-nti_ai_business_project/
-├── app.py                         # Streamlit application
-├── requirements.txt
+FoodWiseAI/
+├── .streamlit/
+│   └── config.toml                # Calm editorial theme configuration
+├── eda/
+│   ├── m5/                        # Layer 1A: M5_EDA.ipynb + lightweight summary CSVs
+│   └── fruits/                    # Layer 1B: Fruits_EDA.ipynb + fruits_class_counts.csv
+├── ml/
+│   ├── notebooks/                 # Layer 2: M5_ML.ipynb
+│   ├── outputs/                   # ml_model_comparison.csv (+ optional feature_importance.csv)
+│   └── model/                     # best_ml_model.joblib
+├── dl/
+│   ├── notebooks/                 # Layer 3: Fruits_DL.ipynb (ANN vs. CNN)
+│   ├── outputs/                   # dl_model_comparison.csv + class_names.json
+│   └── model/                     # best_cnn_fruits.keras
+├── powerbi/                       # Optional BI dashboard folder
+├── app/
+│   └── streamlit_app.py           # Layer 4: Integrated Streamlit web application
 ├── .gitignore
-├── COURSE_ALIGNMENT.md
-├── VALIDATION.md                   # Static and synthetic integration-check scope
-├── notebooks/
-│   ├── 01_EDA_M5.ipynb
-│   ├── 02_EDA_Fruits.ipynb
-│   ├── 03_ML_M5.ipynb
-│   └── 04_DL_Fruits.ipynb
-├── data/README.md                 # Drive layout and dataset attribution
-├── outputs/
-│   ├── eda/                       # Small Power BI/Streamlit CSVs and charts
-│   ├── ml/
-│   └── dl/
-├── artifacts/                     # Local model files; heavy weights ignored by Git
-├── powerbi/
-│   ├── dashboard_guide.md         # Exactly four pages
-│   └── measures.dax
-└── scripts/validate_project.py    # Static project/notebook checks
+├── requirements.txt
+└── README.md
 ```
 
-## 1. Run the notebooks in Google Colab
+---
 
-1. Clone or upload this project to Colab at **`/content/nti_ai_business_project`**. For example, after creating your GitHub repository:
+## خطوات رفع الملفات لكل عضو في التيم (Team Contribution Guide)
 
-   ```python
-   !git clone https://github.com/VhmedSherif/FoodWiseAI.git /content/nti_ai_business_project
-   ```
+عشان كل عضو في التيم يظهر اسمه وحسابه الشخصي رسمياً في الـ **Contributors** والـ **Commit History** بدون ما يحصل أي تعارض بين الملفات، اتبع الخطوات البسيطة دي:
 
-2. Open `notebooks/01_EDA_M5.ipynb` in Colab and run cells top to bottom. The mount cell searches `/content/drive` for the raw filenames.
-3. If the files are not visible, open the supplied Drive folder, choose **Organize → Add shortcut → My Drive**, and rerun the cell. The inspected Drive path is `FoodWiseAI/data/raw`.
-4. Run the remaining notebooks in order:
-   - `02_EDA_Fruits.ipynb`
-   - `03_ML_M5.ipynb`
-   - `04_DL_Fruits.ipynb` — select a GPU runtime for faster training.
-5. Each code cell is preceded by a short markdown explanation of **what** it does and **why**.
-6. The notebooks write small CSVs/PNGs under `outputs/` and model files under `artifacts/` in the Colab project copy. Copy the small outputs back to your local repository. Download the heavy artifacts locally for Streamlit, but do not push them.
+### 1. قبول دعوة الإضافة (Collaborator Invite)
+- افتح إيميلك أو ادخل على `https://github.com/VhmedSherif/FoodWiseAI/invitations` واضغط **Accept invitation**.
 
-### Notebook controls
+### 2. اعرف الفولدر المخصص ليك وأسماء الملفات المطلوبة
 
-- M5 EDA/ML: `ITEMS_PER_STORE_CATEGORY = 2` gives 60 representative item-store series across all stores and categories. Reduce it to `1` for a faster run or increase it for a broader sample.
-- ML: `TEST_WEEKS = 12` defines the chronological holdout. Grid sizes are deliberately small.
-- DL: `IMG_SIZE = (96, 96)`, `EPOCHS = 12`, and `BATCH_SIZE = 32` keep the comparison manageable. Early Stopping restores the best validation weights.
+| الجزء (Role) | الفولدر المخصص ليك فقط | الملفات المطلوب رفعها بالاسم |
+| :--- | :--- | :--- |
+| **EDA — M5 Walmart** | `eda/m5/` | `M5_EDA.ipynb` + ملخصات CSV الصغيرة فقط (مثل `M5_data_dictionary.csv`) |
+| **EDA — Fruits** | `eda/fruits/` | `Fruits_EDA.ipynb` + `fruits_class_counts.csv` |
+| **Machine Learning (M5)** | `ml/` | `ml/notebooks/M5_ML.ipynb`<br>`ml/outputs/ml_model_comparison.csv`<br>`ml/model/best_ml_model.joblib` |
+| **Deep Learning (Fruits)** | `dl/` | `dl/notebooks/Fruits_DL.ipynb`<br>`dl/outputs/dl_model_comparison.csv`<br>`dl/outputs/class_names.json`<br>`dl/model/best_cnn_fruits.keras` |
+| **App & Deployment (Layer 4)** | `app/` + `.streamlit/` | `app/streamlit_app.py` + `.streamlit/config.toml` |
 
-## 2. Run Streamlit locally
+---
 
-Python 3.10/3.11 is recommended for the broadest TensorFlow compatibility.
+### 3. إزاي ترفع ملفاتك في فولدرك فقط؟ (اختار طريقة واحدة)
+
+#### الطريقة الأولى (الأسهل — من متصفح GitHub مباشرةً في 30 ثانية)
+1. افتح ريبو `VhmedSherif/FoodWiseAI` وأنت مسجل دخول بحسابك على GitHub.
+2. ادخل **جوه الفولدر المخصص ليك بس** (مثلاً `eda/m5` أو `ml/notebooks`).
+3. اضغط فوق على زرار **`Add file`** ثم **`Upload files`**.
+4. اسحب ملفاتك المطلوبة بس، واكتب وصف قصير تحت في خانة **Commit changes** (مثلاً: `Add M5 EDA notebook and summary CSVs`).
+5. اختار **`Commit directly to the main branch`** واضغط **`Commit changes`**.
+
+#### الطريقة الثانية (باستخدام Git من جهازك)
+```bash
+git clone https://github.com/VhmedSherif/FoodWiseAI.git
+cd FoodWiseAI
+git pull origin main
+
+# حط ملفاتك جوه الفولدر المخصص ليك فقط، وبعدين ضيف فولدرك بس:
+git add <اسم-فولدرك>/
+git commit -m "Add <اسم-جزئك> deliverables"
+git push origin main
+```
+
+---
+
+### 4. قواعد مهمة جداً قبل الرفع
+- **ارفع في فولدرك فقط:** متمسحش أو تعدل أي ملف برا الفولدر المخصص ليك (ومتمسحش ملفات `app/`).
+- **ممنوع رفع الداتا الخام أو الصور:** متعملش Upload لملفات وولمارت الخام (`sales_train_*.csv`، `sell_prices.csv`، `calendar.csv`)، ولا ملف `M5_prepared.csv` أو `M5_prepared.parquet`، ولا فولدرات صور الفواكه الخام، ولا أي ملفات `.zip` (ملف `.gitignore` مضبوط لمنعها).
+- **لو حجم الموديل أكبر من `95 MB`:** GitHub بيرفض أي ملف فردي أكبر من `100 MB`. لو ملف `best_cnn_fruits.keras` أو `best_ml_model.joblib` طلع أكبر من `95 MB`، ارفعه على Google Drive بصلاحية **Anyone with the link** وحط اللينك بتاعه جوه `README.md` اللي في فولدر `model/` عشان تطبيق Streamlit يحمّله تلقائياً وقت التشغيل.
+
+---
+
+## Running the Streamlit App Locally
 
 ```bash
-cd nti_ai_business_project
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-python -m pip install -r requirements.txt
-streamlit run app.py
+pip install -r requirements.txt
+streamlit run app/streamlit_app.py
 ```
 
-The app has four sections:
-
-- **EDA:** M5 KPIs/charts and fruit class/dimension summaries.
-- **ML Forecast:** model metrics, actual versus predicted, feature importance, highest-error products, and interactive what-if prediction with the CV-selected pipeline.
-- **Fruit Quality DL:** ANN/CNN/optimizer metrics, confusion/misclassification summaries, and image upload using the validation-selected CNN.
-- **Power BI Insights:** business questions and current KPI summaries for exactly four pages.
-
-Missing exports or weights produce setup instructions rather than fake results. After running the notebooks, place files in the same `outputs/` and `artifacts/` folders shown above.
-
-## 3. Build the four-page Power BI report
-
-1. Open Power BI Desktop and import the small CSVs from `outputs/eda`, `outputs/ml`, and `outputs/dl`, including `outputs/dl/scenario_assumptions.csv` when generated.
-2. Use the table names and column types in `outputs/README.md`.
-3. Create measures from `powerbi/measures.dax`.
-4. Build exactly the four pages in `powerbi/dashboard_guide.md`.
-5. Replace the illustrative scenario assumptions with real operating values before discussing waste savings.
-
-## GitHub repository
-
-The project is published at **https://github.com/VhmedSherif/FoodWiseAI**. To publish future changes from an authenticated Git session:
-
-```bash
-git add .
-git commit -m "Update FoodWiseAI project"
-git push -u origin main
-```
-
-Do not commit raw data, ZIPs, `.env` files, Streamlit secrets, or heavy model weights; `.gitignore` already excludes them.
-
-## Data sources and reference
-
-- Drive folder: https://drive.google.com/drive/folders/1lYcUzUw8lhyCY_KZDY6BsOT7XjDTSFFc
-- M5 Forecasting — Accuracy: https://www.kaggle.com/competitions/m5-forecasting-accuracy
-- Fresh and Rotten Fruits, Mendeley V1: https://doi.org/10.17632/bdd69gyhv8.1
-- Code-style/repository reference: https://github.com/VhmedSherif/used-truck-market-valuation
-
-## Limitations
-
-- Representative-sample findings are labeled and should not be confused with full-population estimates.
-- ML predicts one-step-ahead weekly units using causal lag history; it is not a recursive long-horizon forecast.
-- Price, event, and SNAP plots show associations, not proven causation.
-- The fruit model recognizes the dataset's visual classes only; it does not determine food safety or edibility.
-- Waste-reduction figures are what-if scenarios, not measured savings, until validated with real assumptions and a controlled pilot.
+For **Streamlit Community Cloud** deployment, point the repository to `VhmedSherif/FoodWiseAI`, branch `main`, and set the main file path to `app/streamlit_app.py`.
