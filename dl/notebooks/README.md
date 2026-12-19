@@ -1,4 +1,7 @@
 # DL Notebooks (`dl/notebooks/`)
 
-ارفع هنا نوت بوك تدريب ومقارنة `ANN` و `CNN` لتصنيف طزاجة الفواكه:
-- `Fruits_DL.ipynb` (مُنفذة بالكامل مع ظهور الـ Outputs، بدون رفع فولدرات الصور الخام).
+Upload your Deep Learning training and evaluation notebook (comparing ANN and CNN models) here:
+
+- `Fruits_DL.ipynb` (with cleared or lightweight outputs to stay within GitHub limits).
+
+Do not upload raw fruit image folders or `.zip` archives.
