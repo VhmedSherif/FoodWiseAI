@@ -1,10 +1,10 @@
 # Layer 1B — Fresh & Rotten Fruits EDA (`eda/fruits/`)
 
-هذا الفولدر مخصص لعضو الفريق المسؤول عن **Exploratory Data Analysis (Fresh & Rotten Fruits — 16 Classes)**.
+Dedicated directory for **Exploratory Data Analysis** on the **16-Class Fresh & Rotten Fruits** image dataset.
 
-## الملفات المطلوب رفعها هنا
-- `Fruits_EDA.ipynb` — نوت بوك تحليل صور الفواكه وتوزيع الـ 16 فئة وأبعاد الصور (Outputs ظاهرة).
-- `fruits_class_counts.csv` — جدول صغير يوضح عدد الصور في كل فئة (`class_name`, `count`, `condition`, `fruit`).
+## Expected Deliverables
+- `Fruits_EDA.ipynb` — Executed Jupyter notebook analyzing class balance, image dimensions, and RGB distributions.
+- `fruits_class_counts.csv` — Summary table of class counts (`class_name`, `count`, `condition`, `fruit`).
 
-## ممنوع رفعه في هذا الفولدر
-- فولدرات الصور الخام (`Original Image/` أو `Augmented Image/`) أو أي ملفات صور فردية أو `.zip`.
+## Do Not Upload
+- Raw image directories (`Original Image/`, `Augmented Image/`), individual raw dataset photos, or `.zip` archives.
