@@ -1,13 +1,11 @@
 # Layer 1A — M5 Walmart Demand EDA (`eda/m5/`)
 
-هذا الفولدر مخصص لعضو الفريق المسؤول عن **Exploratory Data Analysis (M5 Forecasting - Walmart)**.
+Dedicated directory for **Exploratory Data Analysis** on the **M5 Forecasting — Accuracy (Walmart)** dataset.
 
-## الملفات المطلوب رفعها هنا
-- `M5_EDA.ipynb` — نوت بوك التحليل الاستكشافي كاملة ومُنفذة (Outputs ظاهرة).
-- ملفات الملخصات الصغيرة (`Summary CSVs`) فقط لربطها بالداشبورد، مثل:
-  - `M5_data_dictionary.csv`
-  - أي ملخصات خفيفة أخرى (مثل مبيعات الولايات/الأقسام أو تأثير `SNAP`).
+## Expected Deliverables
+- `M5_EDA.ipynb` — Executed Jupyter notebook with visible outputs and charts.
+- Lightweight summary CSVs (e.g., `M5_data_dictionary.csv`, state/category/SNAP summaries).
 
-## ممنوع رفعه في هذا الفولدر
-- ملفات الداتا الخام الكبيرة (`sales_train_validation.csv`، `sales_train_evaluation.csv`، `sell_prices.csv`، `calendar.csv`).
-- ملفات التجهيز الثقيلة (`M5_prepared.csv` أو `M5_prepared.parquet`) أو أي ملفات `.zip`.
+## Do Not Upload
+- Raw M5 CSV files (`sales_train_validation.csv`, `sales_train_evaluation.csv`, `sell_prices.csv`, `calendar.csv`).
+- Heavy intermediate tables (`M5_prepared.csv`, `M5_prepared.parquet`) or `.zip` archives.
