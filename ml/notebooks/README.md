@@ -1,4 +1,4 @@
 # ML Notebooks (`ml/notebooks/`)
 
-ارفع هنا نوت بوك تدريب ومقارنة موديلات التنبؤ بالمبيعات:
-- `M5_ML.ipynb` (مُنفذة بالكامل مع ظهور الـ Outputs، بدون رفع ملف `M5_prepared.csv` أو `.parquet`).
+Upload the executed demand forecasting notebook here:
+- `M5_ML.ipynb` (with outputs visible; do not upload `M5_prepared.csv` or `M5_prepared.parquet`).
