@@ -1,7 +1,9 @@
-# Layer 3 — Fruit Freshness Deep Learning (`dl/`)
+# Layer 3 - Fruit Freshness Deep Learning (`dl/`)
 
-هذا الفولدر مخصص لعضو الفريق المسؤول عن **Deep Learning (ANN vs. CNN — 16 Fruit Classes)** ومقسم إلى 3 فولدرات فرعية:
+This folder contains all deliverables for **Layer 3: Deep Learning (ANN vs. CNN - 16 Fruit Classes)**.
 
-- `dl/notebooks/` — لرفع نوت بوك التدريب `Fruits_DL.ipynb`.
-- `dl/outputs/` — لرفع `dl_model_comparison.csv` وملف ترتيب الفئات `class_names.json` (وملف `per_class_metrics.csv` اختياري).
-- `dl/model/` — لرفع موديل الرؤية الحاسوبية `best_cnn_fruits.keras` (إذا كان حجمه أكبر من `95 MB` ضع رابط Google Drive الخاص به داخل `dl/model/README.md`).
+- `dl/notebooks/` - Upload `Fruits_DL.ipynb`.
+- `dl/outputs/` - Upload `dl_model_comparison.csv` and `class_names.json` (plus optional `per_class_metrics.csv`).
+- `dl/model/` - Upload `best_cnn_fruits.keras` (if larger than 95 MB, upload it to Google Drive and add the link inside `dl/model/README.md`).
+
+Do not upload raw fruit image folders or `.zip` archives.
