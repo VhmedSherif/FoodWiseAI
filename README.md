@@ -1,55 +1,102 @@
-# FoodWiseAI — Retail Demand Forecasting & Produce Freshness Intelligence
+# FoodWiseAI — Retail Demand Forecasting & 16-Class Produce Freshness Intelligence
 
-End-to-end applied AI project (**NTI AI for Business**) combining store-level grocery demand forecasting on the **M5 Forecasting — Accuracy (Walmart)** dataset with automated 16-class produce freshness inspection on the **Fresh & Rotten Fruits** dataset inside a unified **Streamlit** web application.
+![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
+![LightGBM](https://img.shields.io/badge/Demand%20ML-LightGBM%20Champion%20%7C%200.701%20R%C2%B2-0F3B2E)
+![MobileNetV2](https://img.shields.io/badge/Vision%20DL-MobileNetV2%20%7C%2096.46%25%20Accuracy-788C5D)
+![Scikit-Learn](https://img.shields.io/badge/Scikit--Learn-5--Model%20TimeSeriesSplit%20GridSearchCV-F7931E?logo=scikit-learn&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-Live%20Decision%20App-C96442?logo=streamlit&logoColor=white)
 
-## Repository Structure
+## 1. Project Overview & Business Objective
 
-- `.streamlit/config.toml` — Editorial light theme configuration
-- `eda/m5/` — Layer 1A: `M5_EDA.ipynb` + lightweight summary CSVs
-- `eda/fruits/` — Layer 1B: `Fruits_EDA.ipynb` + `fruits_class_counts.csv`
-- `ml/notebooks/` — Layer 2: `M5_ML.ipynb`
-- `ml/outputs/` — `ml_model_comparison.csv` (+ optional `feature_importance.csv`)
-- `ml/model/` — `best_ml_model.joblib`
-- `dl/notebooks/` — Layer 3: `Fruits_DL.ipynb` (ANN vs. CNN)
-- `dl/outputs/` — `dl_model_comparison.csv` + `class_names.json`
-- `dl/model/` — `best_cnn_fruits.keras`
-- `powerbi/` — Optional BI dashboard directory
-- `app/streamlit_app.py` — Layer 4: Integrated Streamlit web application
+Grocery retailers lose billions annually to two coupled operational failures in perishable food management: **over-ordering ahead of quiet mid-week windows** (driving spoilage waste) and **manual shelf inspection bottlenecks** (allowing deteriorating produce to cross-contaminate adjacent stock).
 
-## Team Contribution Guide
+**FoodWiseAI** unifies store-level demand replenishment and automated produce quality screening inside a calm, single-workspace **Streamlit** decision platform:
 
-To ensure every team member's commits appear under **Contributors** cleanly without merge conflicts, upload files **only** inside your assigned folder.
+1. **Store-Item Demand Forecasting (`M5 Walmart Forecasting — Accuracy`)**: Benchmarks **5 dedicated `Pipeline` + `GridSearchCV` (`TimeSeriesSplit`) regressors** using strictly past-only demand lags (`lag_7`, `lag_28`), rolling velocities (`rolling_mean_7`, `rolling_mean_28`), item sell prices, weekend indicators, and state `SNAP` benefit schedules.
+2. **Automated Produce Freshness Inspection (`16-Class Fresh & Rotten Fruits`)**: Benchmarks **3 neural architectures** (`Baseline ANN`, `Custom 3-Block CNN`, and `MobileNetV2 Transfer Learning`) across `3,200` unmodified original photographs covering **8 fruits × Fresh vs. Rotten (`16` classes)** to route borderline stock to same-day markdowns and isolate spoiled units immediately.
 
-### 1. Accept Collaborator Invitation
-Accept the GitHub collaborator invitation sent to your account before uploading files.
+## 2. Data Sources & Anti-Leakage Preparation
 
-### 2. Assigned Folders & Expected Filenames
+- **Walmart M5 Forecasting Dataset (`FOODS` Catalog)**:
+  - Audited `30,490` item-store daily series (`1,941` days, `d_1..d_1941`), `calendar.csv`, and `6,841,121` weekly store-item prices in `sell_prices.csv`.
+  - Built a balanced stratified panel across all `10` stores (`CA_1..4`, `TX_1..3`, `WI_1..3`) and all `3` food departments (`FOODS_1..3`) over the trailing `365` days, dropping pre-launch rows without active prices and computing strictly shifted (`shift(7)`, `shift(28)`) lag and rolling features (`0` missing values, zero future leakage).
+  - Reserved the final **28 days** strictly as an unseen chronological holdout test set.
+- **Fresh & Rotten Fruits Vision Dataset (`bdd69gyhv8-1`, Original Unaugmented Images)**:
+  - Audited all **`3,200` original photographs** (`200` images per class across `16` classes; `0` corrupted files), splitting stratified **before** any augmentation into **`2,240` Train (70%) / `480` Validation (15%) / `480` Unseen Test (15%, `30` images/class)**.
 
-| Module / Role | Assigned Folder | Required Deliverables |
-| :--- | :--- | :--- |
-| **EDA — M5 Walmart** | `eda/m5/` | `M5_EDA.ipynb` + small summary CSVs (e.g., `M5_data_dictionary.csv`) |
-| **EDA — Fruits** | `eda/fruits/` | `Fruits_EDA.ipynb` + `fruits_class_counts.csv` |
-| **Machine Learning (M5)** | `ml/` | `ml/notebooks/M5_ML.ipynb`, `ml/outputs/ml_model_comparison.csv`, `ml/model/best_ml_model.joblib` |
-| **Deep Learning (Fruits)** | `dl/` | `dl/notebooks/Fruits_DL.ipynb`, `dl/outputs/dl_model_comparison.csv`, `dl/outputs/class_names.json`, `dl/model/best_cnn_fruits.keras` |
-| **App & Deployment (Layer 4)** | `app/` & `.streamlit/` | `app/streamlit_app.py`, `.streamlit/config.toml` |
+## 3. Exploratory Data Analysis (Decoupled Presentation Insights)
 
-### 3. How to Upload Your Files
+### 3.1 Walmart M5 Catalog Share, `SNAP` Disbursement & Weekend Demand Lift
+`FOODS` drives `68.6%` of unit volume across Walmart's M5 catalog, while `SNAP` benefit windows and weekend shopping trips generate clear unit surges across California, Texas, and Wisconsin stores.
 
-- **Option A — GitHub Web UI (Recommended):** Sign in to your GitHub account, navigate **into your assigned subfolder** (e.g., `eda/m5` or `ml/notebooks`), click **Add file -> Upload files**, drag your files, enter a short commit message, and commit directly to `main`.
-- **Option B — Git CLI:** Clone `VhmedSherif/FoodWiseAI`, pull the latest `main`, place your deliverables only inside your assigned folder, stage only your folder (`git add <your-folder>/`), commit, and push to `main`.
+![M5 EDA Overview](images/01_m5_eda_overview.png)
 
-### 4. Important Rules
-- **Stay within your assigned folder:** Do not edit or delete files outside your module directory (and do not modify `app/`).
-- **Do NOT push raw datasets or images:** Raw M5 CSVs (`sales_train_*.csv`, `sell_prices.csv`, `calendar.csv`), `M5_prepared.csv`/`M5_prepared.parquet`, raw fruit image directories, and `.zip` archives are excluded via `.gitignore`.
-- **Large model weights (`> 95 MB`):** If `best_cnn_fruits.keras` or `best_ml_model.joblib` exceeds `95 MB`, host it on external cloud storage with public link access and paste the URL in your `model/README.md`.
+### 3.2 16-Class Fruit Taxonomy (`Fresh` vs. `Rotten` Visual Inspection)
+All 16 classes (`Fresh` vs. `Rotten` across Apple, Banana, Grape, Guava, Jujube, Orange, Pomegranate, and Strawberry) are balanced at `200` original photographs per class (`3,200` total).
 
-## Local Setup & Execution
+![Fresh vs Rotten Sample Grid](images/02_fruits_16class_samples.png)
+
+## 4. Machine Learning Benchmark — M5 Demand Forecasting (`Pipeline` + `TimeSeriesSplit`)
+
+Each regression model is encapsulated inside its own self-contained `ColumnTransformer` (`OneHotEncoder` for `state_id`, `store_id`, `dept_id`; `StandardScaler` for numerical predictors) + `Pipeline` + `GridSearchCV(cv=TimeSeriesSplit(n_splits=3))` and evaluated on the unseen 28-day chronological test window:
+
+| Rank | Model (`Pipeline` + `GridSearchCV`) | TimeSeries CV RMSE | Holdout Test RMSE | Holdout Test MAE | Holdout Test R² |
+| :---: | :--- | :---: | :---: | :---: | :---: |
+| **1** | **LightGBM Regressor** *(Deployed Champion)* | `2.8920` | **`2.6377`** | `1.2949` | **`0.7005`** |
+| **2** | **Random Forest Regressor** | `2.8275` | `2.6458` | **`1.2912`** | `0.6986` |
+| **3** | **XGBoost Regressor** | `2.8302` | `2.6976` | `1.3079` | `0.6867` |
+| **4** | **Decision Tree Regressor** | `2.9661` | `2.7145` | `1.3177` | `0.6828` |
+| **5** | **Ridge Regression (Linear Baseline)** | `2.8198` | `2.7442` | `1.3184` | `0.6758` |
+
+- **Key Demand Drivers**: Recent store-item velocity (`rolling_mean_7`: `25.0%`, `rolling_mean_28`: `19.6%`, `lag_28`: `17.9%`, `lag_7`: `17.7%`) accounts for `80.1%` of split importance, refined by `sell_price` (`5.5%`), `is_weekend` (`5.2%`), and `snap` (`3.1%`).
+
+![5-Model ML Benchmark and Feature Drivers](images/03_ml_5model_benchmark.png)
+
+## 5. Deep Learning Benchmark — 16-Class Fruit Freshness Inspection (`480` Unseen Test Images)
+
+Each neural architecture is trained in an isolated pipeline with dedicated `EarlyStopping` and `ReduceLROnPlateau` callbacks on `96×96×3` RGB inputs across all **16 fruit classes**:
+
+| Rank | Architecture | Total Parameters | Unseen Test Accuracy | Macro Precision | Macro Recall | Macro F1-Score |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: |
+| **1** | **MobileNetV2 (Transfer Learning)** *(Deployed Champion)* | `2,278,480` | **`96.46%`** | **`96.68%`** | **`96.46%`** | **`0.9645`** |
+| **2** | **Custom 3-Block CNN (From Scratch)** | `103,440` | **`89.79%`** | `90.03%` | `89.79%` | **`0.8952`** |
+| **3** | **Baseline ANN / MLP (`Flatten` Only)** | `7,113,104` | `6.46%` | `6.64%` | `6.46%` | `0.0114` |
+
+- **Why Spatial Convolutions Matter**: Flattening `96×96×3` (`27,648` raw pixel values) directly into dense MLP layers requires `7.11M` parameters (`68×` larger than our Custom CNN) yet destroys 2D spatial neighborhood structure. By contrast, our lightweight **Custom 3-Block CNN (`103K` params)** reaches **`89.79%` test accuracy**, and **MobileNetV2 Transfer Learning** achieves **`96.46%` test accuracy** (`1.000` F1 on `FreshBanana` and `RottenBanana`; `>= 0.918` F1 across all 16 classes).
+
+![DL Learning Curves and 16-Class Confusion Matrix](images/04_dl_16class_benchmark.png)
+
+## 6. Repository Architecture & Modular Deliverables
+
+```text
+FoodWiseAI/
+├── .streamlit/config.toml                      # Editorial warm light theme configuration
+├── app/streamlit_app.py                        # Layer 4: Unified Streamlit replenishment & vision app
+├── FoodWiseAI_Full_Project.ipynb               # Unified executed end-to-end project notebook (55 cells)
+├── eda/
+│   ├── m5/                                     # Layer 1A: M5_EDA.ipynb + summary CSV tables
+│   └── fruits/                                 # Layer 1B: Fruits_EDA.ipynb + fruits_class_counts.csv
+├── ml/
+│   ├── notebooks/M5_ML.ipynb                   # Layer 2: Decoupled 5-model M5 regression notebook
+│   ├── outputs/                                # ml_model_comparison.csv + feature_importance.csv
+│   └── model/best_ml_model.json                # Portable LightGBM champion demand pipeline artifact
+├── dl/
+│   ├── notebooks/Fruits_DL.ipynb               # Layer 3: Decoupled 3-model 16-class vision notebook
+│   ├── outputs/                                # dl_model_comparison.csv, per_class_metrics.csv, class_names.json
+│   └── model/best_cnn_fruits.json              # Portable 16-class MobileNetV2 classifier weights
+├── images/                                     # Executed benchmark & EDA showcase charts
+└── requirements.txt                            # Reproducible local & Streamlit Cloud dependencies
+```
+
+## 7. Run Locally or Deploy on Streamlit Community Cloud
 
 ```bash
+git clone https://github.com/VhmedSherif/FoodWiseAI.git
+cd FoodWiseAI
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 streamlit run app/streamlit_app.py
 ```
 
-For **Streamlit Community Cloud**, deploy `VhmedSherif/FoodWiseAI` (`main` branch) with main file path `app/streamlit_app.py`.
+- **Streamlit Community Cloud**: Deploy `VhmedSherif/FoodWiseAI` (`main` branch) with main file path `app/streamlit_app.py`.
