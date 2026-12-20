@@ -1,0 +1,29 @@
+column,dtype,example
+id,object,FOODS_1_016_CA_1_evaluation
+item_id,object,FOODS_1_016
+dept_id,object,FOODS_1
+cat_id,object,FOODS
+store_id,object,CA_1
+state_id,object,CA
+d,object,d_1605
+sales,float32,1.0
+date,datetime64[ns],2015-06-21 00:00:00
+wm_yr_wk,int64,11521
+weekday,object,Sunday
+wday,int64,2
+month,int64,6
+year,int64,2015
+event_name_1,object,Father's day
+event_type_1,object,Cultural
+snap_CA,int64,0
+snap_TX,int64,0
+snap_WI,int64,0
+has_event,int8,1
+is_weekend,int8,1
+snap,int8,0
+sell_price,float32,2.26
+revenue,float32,2.26
+lag_7,float32,0.0
+lag_28,float32,2.0
+rolling_mean_7,float32,0.5714286
+rolling_mean_28,float32,0.96428573
