@@ -1,0 +1,17 @@
+class_name,condition,fruit,count
+FreshApple,Fresh,Apple,200
+FreshBanana,Fresh,Banana,200
+FreshGrape,Fresh,Grape,200
+FreshGuava,Fresh,Guava,200
+FreshJujube,Fresh,Jujube,200
+FreshOrange,Fresh,Orange,200
+FreshPomegranate,Fresh,Pomegranate,200
+FreshStrawberry,Fresh,Strawberry,200
+RottenApple,Rotten,Apple,200
+RottenBanana,Rotten,Banana,200
+RottenGrape,Rotten,Grape,200
+RottenGuava,Rotten,Guava,200
+RottenJujube,Rotten,Jujube,200
+RottenOrange,Rotten,Orange,200
+RottenPomegranate,Rotten,Pomegranate,200
+RottenStrawberry,Rotten,Strawberry,200
