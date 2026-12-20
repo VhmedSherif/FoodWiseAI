@@ -1,0 +1,4 @@
+model,params,accuracy,precision,recall,f1
+MobileNetV2 (Transfer Learning),2278480,0.9646,0.9668,0.9646,0.9645
+Custom 3-Block CNN,103440,0.8979,0.9003,0.8979,0.8952
+Baseline ANN (MLP),7113104,0.0646,0.0664,0.0646,0.0114
