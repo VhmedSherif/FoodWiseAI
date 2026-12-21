@@ -15,8 +15,16 @@ import joblib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import io
 from PIL import Image
 import streamlit as st
+
+try:
+    import plotly.graph_objects as go
+    HAS_PLOTLY = True
+except Exception:
+    go = None  # type: ignore[assignment]
+    HAS_PLOTLY = False
 
 # ---------------------------------------------------------------------------
 # Paths & Constants
@@ -67,6 +75,28 @@ _IMG_WIDTH_KW = (
     if "width" in inspect.signature(st.image).parameters
     else {"use_container_width": True}
 )
+_PLOTLY_WIDTH_KW = (
+    {"width": "stretch"}
+    if "width" in inspect.signature(st.plotly_chart).parameters
+    else {"use_container_width": True}
+)
+_PLOTLY_SELECT_KW = (
+    {"on_select": "rerun", "selection_mode": "points"}
+    if "on_select" in inspect.signature(st.plotly_chart).parameters
+    else {}
+)
+
+# Realistic retail produce unit economics ($/kg, default crate kg, fresh shelf-life days, M5 dept mapping)
+FRUIT_ECONOMICS: dict[str, dict[str, Any]] = {
+    "Apple": {"cost_kg": 1.45, "price_kg": 2.85, "batch_kg": 50.0, "shelf_days": 7, "dept_id": "FOODS_3"},
+    "Banana": {"cost_kg": 0.78, "price_kg": 1.55, "batch_kg": 45.0, "shelf_days": 4, "dept_id": "FOODS_3"},
+    "Grape": {"cost_kg": 2.15, "price_kg": 4.10, "batch_kg": 35.0, "shelf_days": 4, "dept_id": "FOODS_2"},
+    "Guava": {"cost_kg": 1.90, "price_kg": 3.65, "batch_kg": 30.0, "shelf_days": 4, "dept_id": "FOODS_2"},
+    "Jujube": {"cost_kg": 2.40, "price_kg": 4.50, "batch_kg": 25.0, "shelf_days": 6, "dept_id": "FOODS_2"},
+    "Orange": {"cost_kg": 1.15, "price_kg": 2.35, "batch_kg": 55.0, "shelf_days": 8, "dept_id": "FOODS_3"},
+    "Pomegranate": {"cost_kg": 2.30, "price_kg": 4.40, "batch_kg": 35.0, "shelf_days": 7, "dept_id": "FOODS_2"},
+    "Strawberry": {"cost_kg": 2.75, "price_kg": 5.25, "batch_kg": 25.0, "shelf_days": 2, "dept_id": "FOODS_2"},
+}
 
 PALETTE = {
     "bg": "#FAF9F5",
@@ -879,11 +909,49 @@ def _slicer_control(label: str, options: list[str], key: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Page 1B — Interactive Waste & Retail Demand Insights Dashboard (Power BI Replacement)
+# Page 1B — Interactive Waste & Retail Demand Insights Dashboard (Plotly Cross-Filter BI)
 # ---------------------------------------------------------------------------
+def _extract_plotly_clicked_point(state: Any) -> dict[str, Any] | None:
+    if state is None:
+        return None
+    sel = getattr(state, "selection", None)
+    if sel is None and isinstance(state, dict):
+        sel = state.get("selection")
+    if not sel:
+        return None
+    pts = getattr(sel, "points", None)
+    if pts is None and isinstance(sel, dict):
+        pts = sel.get("points")
+    if pts and len(pts) > 0:
+        return pts[0] if isinstance(pts[0], dict) else dict(pts[0])
+    return None
+
+
+def _editorial_plotly_layout(fig: Any, height: int = 262, margin: dict[str, int] | None = None) -> Any:
+    m = margin or {"l": 12, "r": 18, "t": 10, "b": 28}
+    fig.update_layout(
+        height=height,
+        margin=m,
+        paper_bgcolor="#FFFFFF",
+        plot_bgcolor="#FFFFFF",
+        font={"family": "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif", "color": "#141413", "size": 11.5},
+        hoverlabel={"bgcolor": "#141413", "font_size": 12, "font_color": "#FAF9F5", "bordercolor": "#C96442"},
+        clickmode="event+select",
+        dragmode=False,
+    )
+    fig.update_xaxes(showgrid=False, linecolor="#E8E6DC", tickfont={"color": "#66645E", "size": 10.5})
+    fig.update_yaxes(showgrid=False, linecolor="#E8E6DC", tickfont={"color": "#141413", "size": 10.8})
+    return fig
+
+
 def render_bi_insights() -> None:
     cube = load_csv_safe(BI_CUBE_PATH)
     df_per_cls = load_csv_safe(DL_PER_CLASS_PATH)
+
+    # Initialize chart click cross-filter state
+    for cf_key in ("bi_cf_dept", "bi_cf_month", "bi_cf_store", "bi_cf_weekday"):
+        if cf_key not in st.session_state:
+            st.session_state[cf_key] = None
 
     top_l, top_r = st.columns([1.45, 1.0])
     with top_l:
@@ -893,7 +961,7 @@ def render_bi_insights() -> None:
                 <div>
                     <div class="fw-bi-banner-title">Food Waste &amp; Retail Demand Insights Dashboard</div>
                     <div class="fw-bi-banner-sub">
-                        Interactive BI Slicers · Trailing-Year Walmart M5 FOODS Catalog (14,370 SKUs) &amp; 16-Class Produce Triage
+                        Interactive Plotly BI · Click Any Bar, Point, or Slicer to Cross-Filter 14,370 Walmart M5 FOODS SKUs
                     </div>
                 </div>
             </div>
@@ -911,7 +979,6 @@ def render_bi_insights() -> None:
         st.warning("BI cube `eda/m5/m5_bi_insights_cube.csv` not found.")
         return
 
-    # Row of secondary Power-BI cross-filter slicers (Quarter + State + SNAP Window)
     s1, s2, s3, s4 = st.columns([1.35, 0.9, 1.05, 0.95])
     with s1:
         quarter_sel = _slicer_control(
@@ -938,37 +1005,59 @@ def render_bi_insights() -> None:
             key="bi_snap",
         )
 
-    # Apply interactive cross-filters to OLAP cube
-    flt = cube.copy()
-    if waste_level != "All Levels":
-        flt = flt[flt["waste_tier"] == waste_level]
-    if state_sel != "All":
-        flt = flt[flt["state_id"] == state_sel]
-    if dept_sel != "All":
-        flt = flt[flt["dept_id"] == dept_sel]
-    if snap_sel == "SNAP":
-        flt = flt[flt["snap"] == 1]
-    elif snap_sel == "Regular":
-        flt = flt[flt["snap"] == 0]
+    # Active chart click cross-filters banner + 1-click reset
+    active_cfs = [
+        f"Dept: {st.session_state['bi_cf_dept']}" if st.session_state["bi_cf_dept"] else "",
+        f"Month: {st.session_state['bi_cf_month']}" if st.session_state["bi_cf_month"] else "",
+        f"Store: {st.session_state['bi_cf_store']}" if st.session_state["bi_cf_store"] else "",
+        f"Day: {st.session_state['bi_cf_weekday']}" if st.session_state["bi_cf_weekday"] else "",
+    ]
+    active_cfs = [x for x in active_cfs if x]
+    if active_cfs:
+        cf_c1, cf_c2 = st.columns([3.4, 1.0])
+        cf_c1.info("Active Chart Cross-Filters: **" + " · ".join(active_cfs) + "** (click another bar or reset)")
+        if cf_c2.button("Reset Chart Cross-Filters", key="bi_reset_cf"):
+            for cf_key in ("bi_cf_dept", "bi_cf_month", "bi_cf_store", "bi_cf_weekday"):
+                st.session_state[cf_key] = None
+            st.rerun()
 
-    # Keep a 4-quarter trend slice (filtered by tier/state/snap) before applying quarter filter
+    # Apply top slicers + chart click cross-filters to OLAP cube
+    base_flt = cube.copy()
+    if waste_level != "All Levels":
+        base_flt = base_flt[base_flt["waste_tier"] == waste_level]
+    if state_sel != "All":
+        base_flt = base_flt[base_flt["state_id"] == state_sel]
+    if dept_sel != "All":
+        base_flt = base_flt[base_flt["dept_id"] == dept_sel]
+    if snap_sel == "SNAP":
+        base_flt = base_flt[base_flt["snap"] == 1]
+    elif snap_sel == "Regular":
+        base_flt = base_flt[base_flt["snap"] == 0]
+
+    flt = base_flt.copy()
+    if st.session_state["bi_cf_dept"]:
+        flt = flt[flt["dept_id"] == st.session_state["bi_cf_dept"]]
+    if st.session_state["bi_cf_month"]:
+        flt = flt[flt["month_name"] == st.session_state["bi_cf_month"]]
+    if st.session_state["bi_cf_store"]:
+        flt = flt[flt["store_id"] == st.session_state["bi_cf_store"]]
+    if st.session_state["bi_cf_weekday"]:
+        flt = flt[flt["weekday"] == st.session_state["bi_cf_weekday"]]
+
     flt_all_qtrs = flt.copy()
     if quarter_sel != "All Quarters":
         flt = flt[flt["quarter"] == quarter_sel]
 
     if flt.empty:
-        st.info("No records match the selected slicer combination. Reset one of the filters above.")
+        st.info("No records match the selected slicer & cross-filter combination. Reset one of the filters above.")
         return
 
-    # Compute 7 live KPIs (matching the 7-card Power BI top strip!)
+    # Compute 7 live KPIs
     active_skus = int(flt.groupby(["store_id", "dept_id"])["active_skus"].first().sum())
     units_sold = float(flt["units_sold"].sum())
     waste_units = float(flt["est_waste_units"].sum())
     ordered_supply = units_sold + waste_units
     gross_rev = float(flt["revenue"].sum())
-    # Estimate active calendar days in selected slice
-    slice_days = max(1, int(flt.groupby(["quarter", "month_num"])["days_count"].sum().max()))
-    # More exact distinct days per store-dept average
     avg_store_days = max(1.0, float(flt.groupby(["store_id", "dept_id"])["days_count"].sum().median()))
     avg_daily_demand = units_sold / avg_store_days
     waste_rate_pct = (waste_units / max(ordered_supply, 1.0)) * 100.0
@@ -984,141 +1073,140 @@ def render_bi_insights() -> None:
 
     st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
 
-    # -----------------------------------------------------------------------
-    # ROW 1: 3 Interactive BI Visual Cards
-    #   [1] Food Department & Produce Category Waste (Horizontal Bar)
-    #   [2] Highest Overstock Waste Months (Vertical Column)
-    #   [3] Units Sold by Quarter (Smooth Trend Curve)
-    # -----------------------------------------------------------------------
-    r1_c1, r1_c2, r1_c3 = st.columns([1.05, 1.0, 1.05])
-
     dept_labels_map = {
         "FOODS_3": "Grocery Staples (FOODS_3)",
         "FOODS_2": "Fresh & Produce (FOODS_2)",
         "FOODS_1": "Bakery & Prepared (FOODS_1)",
     }
+    p_cfg = {"displayModeBar": False}
+
+    # -----------------------------------------------------------------------
+    # ROW 1: 3 Interactive Click-to-Cross-Filter Plotly Visuals
+    # -----------------------------------------------------------------------
+    r1_c1, r1_c2, r1_c3 = st.columns([1.05, 1.0, 1.05])
 
     with r1_c1:
         with st.container(border=True):
-            st.markdown("**Food Department Wise Overstock Waste**")
+            st.markdown("**Food Department Wise Overstock Waste** *(click bar to filter)*")
+            dept_src = base_flt if quarter_sel == "All Quarters" else base_flt[base_flt["quarter"] == quarter_sel]
             dept_df = (
-                flt.groupby("dept_id", as_index=False)
-                .agg(waste=("est_waste_units", "sum"), units=("units_sold", "sum"))
+                dept_src.groupby("dept_id", as_index=False)
+                .agg(waste=("est_waste_units", "sum"), units=("units_sold", "sum"), rev=("revenue", "sum"))
                 .sort_values("waste", ascending=True)
             )
             dept_df["label"] = dept_df["dept_id"].map(lambda x: dept_labels_map.get(x, x))
-            fig1, ax1 = plt.subplots(figsize=(4.4, 2.75))
-            style_matplotlib_axes(ax1, fig1)
-            bars1 = ax1.barh(dept_df["label"], dept_df["waste"], color="#D9A066", edgecolor="#B37D43", height=0.52)
-            max_w1 = max(float(dept_df["waste"].max()), 1.0)
-            ax1.set_xlim(0, max_w1 * 1.26)
-            for b in bars1:
-                w_val = b.get_width()
-                ax1.text(
-                    w_val + max_w1 * 0.03,
-                    b.get_y() + b.get_height() / 2.0,
-                    _fmt_compact(w_val),
-                    va="center",
-                    fontsize=8.5,
-                    fontweight="bold",
-                    color=PALETTE["ink"],
+            if HAS_PLOTLY and not dept_df.empty:
+                bar_colors = [
+                    "#C96442" if (st.session_state["bi_cf_dept"] in (None, d_id)) else "#E8E6DC"
+                    for d_id in dept_df["dept_id"]
+                ]
+                fig1 = go.Figure(
+                    go.Bar(
+                        x=dept_df["waste"],
+                        y=dept_df["label"],
+                        orientation="h",
+                        customdata=np.stack([dept_df["dept_id"], dept_df["units"], dept_df["rev"]], axis=-1),
+                        text=[_fmt_compact(v) for v in dept_df["waste"]],
+                        textposition="outside",
+                        cliponaxis=False,
+                        marker={"color": bar_colors, "line": {"color": "#B35637", "width": 0.8}},
+                        hovertemplate="<b>%{y}</b><br>Overstock Waste: %{x:,.1f} units<br>Units Sold: %{customdata[1]:,.0f}<br>Revenue: $%{customdata[2]:,.0f}<extra></extra>",
+                    )
                 )
-            ax1.set_xlabel("Est. Overstock Waste (Units)")
-            plt.tight_layout()
-            st.pyplot(fig1)
-            plt.close(fig1)
+                _editorial_plotly_layout(fig1, height=255, margin={"l": 10, "r": 44, "t": 8, "b": 26})
+                fig1.update_xaxes(title_text="Est. Overstock Waste (Units)", range=[0, float(dept_df["waste"].max()) * 1.26])
+                ev1 = st.plotly_chart(fig1, theme=None, config=p_cfg, key="pbi_c1_dept", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
+                pt1 = _extract_plotly_clicked_point(ev1)
+                if pt1 and "customdata" in pt1:
+                    clicked_dept = str(pt1["customdata"][0])
+                    new_val = None if st.session_state["bi_cf_dept"] == clicked_dept else clicked_dept
+                    if new_val != st.session_state["bi_cf_dept"]:
+                        st.session_state["bi_cf_dept"] = new_val
+                        st.rerun()
 
     with r1_c2:
         with st.container(border=True):
-            st.markdown("**Highest Overstock Waste Months**")
+            st.markdown("**Highest Overstock Waste Months** *(click column to filter)*")
+            mon_src = flt if st.session_state["bi_cf_month"] is None else base_flt
+            if quarter_sel != "All Quarters":
+                mon_src = mon_src[mon_src["quarter"] == quarter_sel]
             mon_df = (
-                flt.groupby(["month_num", "month_name"], as_index=False)["est_waste_units"]
-                .sum()
+                mon_src.groupby(["month_num", "month_name"], as_index=False)
+                .agg(est_waste_units=("est_waste_units", "sum"), units_sold=("units_sold", "sum"))
                 .sort_values("est_waste_units", ascending=False)
-                .head(4)
+                .head(6)
+                .sort_values("month_num", ascending=True)
             )
-            fig2, ax2 = plt.subplots(figsize=(4.1, 2.75))
-            style_matplotlib_axes(ax2, fig2)
-            bars2 = ax2.bar(mon_df["month_name"].str[:3], mon_df["est_waste_units"], color="#C96442", width=0.52)
-            max_w2 = max(float(mon_df["est_waste_units"].max()), 1.0)
-            ax2.set_ylim(0, max_w2 * 1.24)
-            for b in bars2:
-                h_val = b.get_height()
-                ax2.text(
-                    b.get_x() + b.get_width() / 2.0,
-                    h_val + max_w2 * 0.03,
-                    _fmt_compact(h_val),
-                    ha="center",
-                    fontsize=8.5,
-                    fontweight="bold",
-                    color=PALETTE["ink"],
+            if HAS_PLOTLY and not mon_df.empty:
+                m_colors = [
+                    "#C96442" if (st.session_state["bi_cf_month"] in (None, m_nm)) else "#E8E6DC"
+                    for m_nm in mon_df["month_name"]
+                ]
+                fig2 = go.Figure(
+                    go.Bar(
+                        x=mon_df["month_name"].str[:3],
+                        y=mon_df["est_waste_units"],
+                        customdata=np.stack([mon_df["month_name"], mon_df["units_sold"]], axis=-1),
+                        text=[_fmt_compact(v) for v in mon_df["est_waste_units"]],
+                        textposition="outside",
+                        cliponaxis=False,
+                        marker={"color": m_colors},
+                        hovertemplate="<b>%{customdata[0]}</b><br>Overstock Waste: %{y:,.1f} units<br>Units Sold: %{customdata[1]:,.0f}<extra></extra>",
+                    )
                 )
-            ax2.set_ylabel("Waste Exposure (Units)")
-            plt.tight_layout()
-            st.pyplot(fig2)
-            plt.close(fig2)
+                _editorial_plotly_layout(fig2, height=255, margin={"l": 14, "r": 12, "t": 18, "b": 26})
+                fig2.update_yaxes(title_text="Waste Exposure", range=[0, float(mon_df["est_waste_units"].max()) * 1.25])
+                ev2 = st.plotly_chart(fig2, theme=None, config=p_cfg, key="pbi_c2_mon", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
+                pt2 = _extract_plotly_clicked_point(ev2)
+                if pt2 and "customdata" in pt2:
+                    clicked_mon = str(pt2["customdata"][0])
+                    new_m = None if st.session_state["bi_cf_month"] == clicked_mon else clicked_mon
+                    if new_m != st.session_state["bi_cf_month"]:
+                        st.session_state["bi_cf_month"] = new_m
+                        st.rerun()
 
     with r1_c3:
         with st.container(border=True):
-            st.markdown("**Units Sold Trend by Quarter**")
+            st.markdown("**Units Sold Trend by Quarter** *(hover for waste & revenue)*")
             q_order = ["Qtr 1", "Qtr 2", "Qtr 3", "Qtr 4"]
             q_df = (
-                flt_all_qtrs.groupby("quarter", as_index=False)["units_sold"]
-                .sum()
+                flt_all_qtrs.groupby("quarter", as_index=False)
+                .agg(units_sold=("units_sold", "sum"), revenue=("revenue", "sum"), waste=("est_waste_units", "sum"))
                 .set_index("quarter")
                 .reindex(q_order, fill_value=0)
                 .reset_index()
             )
-            fig3, ax3 = plt.subplots(figsize=(4.4, 2.75))
-            style_matplotlib_axes(ax3, fig3)
-            xs = np.arange(len(q_df), dtype=float)
-            ys = q_df["units_sold"].to_numpy(dtype=float)
-            # Smooth Catmull-Rom / cosine interpolation across the 4 quarters
-            if len(xs) >= 2 and ys.max() > 0:
-                x_dense = np.linspace(0, len(xs) - 1, 80)
-                y_dense = np.interp(x_dense, xs, ys)
-                # Apply gentle 5-point moving smoothing for Power-BI curve aesthetic
-                kernel = np.array([0.12, 0.22, 0.32, 0.22, 0.12])
-                y_pad = np.pad(y_dense, (2, 2), mode="edge")
-                y_smooth = np.convolve(y_pad, kernel, mode="valid")
-                ax3.plot(x_dense, y_smooth, color="#4A6B82", linewidth=2.3)
-                ax3.fill_between(x_dense, y_smooth, y_smooth.min() * 0.92, color="#4A6B82", alpha=0.10)
-            pt_colors = [
-                "#C96442" if (quarter_sel == q_lbl) else "#4A6B82"
-                for q_lbl in q_df["quarter"]
-            ]
-            ax3.scatter(xs, ys, color=pt_colors, s=46, zorder=4)
-            y_span = max(float(ys.max() - ys.min()), float(ys.max()) * 0.08, 1.0)
-            ax3.set_ylim(max(0.0, float(ys.min()) - y_span * 0.45), float(ys.max()) + y_span * 0.65)
-            for x_i, y_v in zip(xs, ys):
-                ax3.text(
-                    x_i,
-                    y_v + y_span * 0.14,
-                    _fmt_compact(y_v),
-                    ha="center",
-                    fontsize=8.3,
-                    fontweight="bold",
-                    color=PALETTE["ink"],
+            if HAS_PLOTLY:
+                pt_colors = ["#C96442" if quarter_sel == q_lbl else "#4A6B82" for q_lbl in q_df["quarter"]]
+                fig3 = go.Figure(
+                    go.Scatter(
+                        x=q_df["quarter"],
+                        y=q_df["units_sold"],
+                        mode="lines+markers+text",
+                        line={"color": "#4A6B82", "width": 3, "shape": "spline", "smoothing": 1.05},
+                        fill="tozeroy",
+                        fillcolor="rgba(74, 107, 130, 0.11)",
+                        marker={"size": 10, "color": pt_colors, "line": {"color": "#FFFFFF", "width": 1.5}},
+                        text=[_fmt_compact(v) for v in q_df["units_sold"]],
+                        textposition="top center",
+                        customdata=np.stack([q_df["revenue"], q_df["waste"]], axis=-1),
+                        hovertemplate="<b>%{x}</b><br>Units Sold: %{y:,.0f}<br>Gross Revenue: $%{customdata[0]:,.0f}<br>Overstock Waste: %{customdata[1]:,.1f}<extra></extra>",
+                    )
                 )
-            ax3.set_xticks(xs)
-            ax3.set_xticklabels(q_df["quarter"])
-            ax3.set_ylabel("Units Sold")
-            plt.tight_layout()
-            st.pyplot(fig3)
-            plt.close(fig3)
+                y_min, y_max = float(q_df["units_sold"].min()), float(q_df["units_sold"].max())
+                span = max(y_max - y_min, y_max * 0.12, 1.0)
+                _editorial_plotly_layout(fig3, height=255, margin={"l": 16, "r": 16, "t": 22, "b": 26})
+                fig3.update_yaxes(title_text="Units Sold", range=[max(0.0, y_min - span * 0.55), y_max + span * 0.55])
+                st.plotly_chart(fig3, theme=None, config=p_cfg, key="pbi_c3_qtr", **_PLOTLY_WIDTH_KW)
 
     # -----------------------------------------------------------------------
-    # ROW 2: 3 Interactive BI Visual Cards
-    #   [4] Overstock Waste Share by Operational Driver (Donut Chart)
-    #   [5] Top Stores Generating Most Overstock Waste (Horizontal Bar)
-    #   [6] Day-of-Week Waste Exposure / 16-Class Produce Spoilage (Horizontal Bar)
+    # ROW 2: 3 Interactive Plotly Visuals (Donut + Top Stores + Day-of-Week)
     # -----------------------------------------------------------------------
     r2_c1, r2_c2, r2_c3 = st.columns([1.05, 1.0, 1.05])
 
     with r2_c1:
         with st.container(border=True):
             st.markdown("**Overstock Waste by Demand Regime**")
-            # Mutually exclusive operational regime segmentation
             midweek_mask = (flt["is_weekend"] == 0) & (flt["snap"] == 0) & (flt["has_event"] == 0)
             snap_mask = (flt["snap"] == 1) & (flt["has_event"] == 0)
             wknd_reg_mask = (flt["is_weekend"] == 1) & (flt["snap"] == 0) & (flt["has_event"] == 0)
@@ -1131,130 +1219,155 @@ def render_bi_insights() -> None:
                 ("Holiday / Event Shifts", float(flt.loc[event_mask, "est_waste_units"].sum()), "#4A6B82"),
             ]
             reg_vals = [(lbl, v, col) for lbl, v, col in reg_vals if v > 0]
-            fig4, ax4 = plt.subplots(figsize=(4.4, 2.75))
-            fig4.patch.set_facecolor(PALETTE["card"])
-            tot_reg = max(sum(v for _, v, _ in reg_vals), 1.0)
-            wedges, _ = ax4.pie(
-                [v for _, v, _ in reg_vals],
-                colors=[col for _, _, col in reg_vals],
-                startangle=135,
-                wedgeprops={"width": 0.46, "edgecolor": "#FFFFFF", "linewidth": 1.8},
-            )
-            legend_lbls = [
-                f"{lbl}: {_fmt_compact(v)} ({v / tot_reg * 100:.1f}%)"
-                for lbl, v, _ in reg_vals
-            ]
-            ax4.legend(
-                wedges,
-                legend_lbls,
-                loc="center left",
-                bbox_to_anchor=(0.92, 0.5),
-                frameon=False,
-                fontsize=7.7,
-            )
-            plt.tight_layout()
-            st.pyplot(fig4)
-            plt.close(fig4)
+            if HAS_PLOTLY and reg_vals:
+                fig4 = go.Figure(
+                    go.Pie(
+                        labels=[lbl for lbl, _, _ in reg_vals],
+                        values=[v for _, v, _ in reg_vals],
+                        hole=0.52,
+                        marker={"colors": [col for _, _, col in reg_vals], "line": {"color": "#FFFFFF", "width": 2}},
+                        textinfo="percent",
+                        hovertemplate="<b>%{label}</b><br>Overstock Waste: %{value:,.1f} units (%{percent})<extra></extra>",
+                    )
+                )
+                _editorial_plotly_layout(fig4, height=255, margin={"l": 8, "r": 8, "t": 8, "b": 8})
+                fig4.update_layout(
+                    legend={"orientation": "v", "yanchor": "middle", "y": 0.5, "xanchor": "left", "x": 0.98, "font": {"size": 10.5}}
+                )
+                st.plotly_chart(fig4, theme=None, config=p_cfg, key="pbi_c4_donut", **_PLOTLY_WIDTH_KW)
 
     with r2_c2:
         with st.container(border=True):
-            st.markdown("**Top Stores Generating Overstock Waste**")
+            st.markdown("**Top Stores Generating Overstock Waste** *(click store to filter)*")
+            st_src = flt if st.session_state["bi_cf_store"] is None else base_flt
+            if quarter_sel != "All Quarters":
+                st_src = st_src[st_src["quarter"] == quarter_sel]
             st_df = (
-                flt.groupby(["store_id", "state_id"], as_index=False)["est_waste_units"]
-                .sum()
+                st_src.groupby(["store_id", "state_id"], as_index=False)
+                .agg(est_waste_units=("est_waste_units", "sum"), revenue=("revenue", "sum"))
                 .sort_values("est_waste_units", ascending=False)
-                .head(5)
+                .head(6)
                 .sort_values("est_waste_units", ascending=True)
             )
-            fig5, ax5 = plt.subplots(figsize=(4.1, 2.75))
-            style_matplotlib_axes(ax5, fig5)
-            st_colors = [
-                {"CA": "#C96442", "TX": "#D9A066", "WI": "#788C5D"}.get(s, "#C96442")
-                for s in st_df["state_id"]
-            ]
-            bars5 = ax5.barh(st_df["store_id"], st_df["est_waste_units"], color=st_colors, height=0.54)
-            max_w5 = max(float(st_df["est_waste_units"].max()), 1.0)
-            ax5.set_xlim(0, max_w5 * 1.26)
-            for b in bars5:
-                w_val = b.get_width()
-                ax5.text(
-                    w_val + max_w5 * 0.03,
-                    b.get_y() + b.get_height() / 2.0,
-                    _fmt_compact(w_val),
-                    va="center",
-                    fontsize=8.3,
-                    fontweight="bold",
-                    color=PALETTE["ink"],
+            if HAS_PLOTLY and not st_df.empty:
+                palette_map = {"CA": "#C96442", "TX": "#D9A066", "WI": "#788C5D"}
+                st_colors = [
+                    palette_map.get(s_state, "#C96442")
+                    if (st.session_state["bi_cf_store"] in (None, s_id))
+                    else "#E8E6DC"
+                    for s_id, s_state in zip(st_df["store_id"], st_df["state_id"])
+                ]
+                fig5 = go.Figure(
+                    go.Bar(
+                        x=st_df["est_waste_units"],
+                        y=st_df["store_id"],
+                        orientation="h",
+                        customdata=np.stack([st_df["store_id"], st_df["state_id"], st_df["revenue"]], axis=-1),
+                        text=[_fmt_compact(v) for v in st_df["est_waste_units"]],
+                        textposition="outside",
+                        cliponaxis=False,
+                        marker={"color": st_colors},
+                        hovertemplate="<b>Store %{y} (%{customdata[1]})</b><br>Overstock Waste: %{x:,.1f} units<br>Revenue: $%{customdata[2]:,.0f}<extra></extra>",
+                    )
                 )
-            ax5.set_xlabel("Est. Waste Exposure (Units)")
-            plt.tight_layout()
-            st.pyplot(fig5)
-            plt.close(fig5)
+                _editorial_plotly_layout(fig5, height=255, margin={"l": 10, "r": 44, "t": 8, "b": 26})
+                fig5.update_xaxes(title_text="Est. Waste Exposure (Units)", range=[0, float(st_df["est_waste_units"].max()) * 1.26])
+                ev5 = st.plotly_chart(fig5, theme=None, config=p_cfg, key="pbi_c5_store", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
+                pt5 = _extract_plotly_clicked_point(ev5)
+                if pt5 and "customdata" in pt5:
+                    clicked_st = str(pt5["customdata"][0])
+                    new_st = None if st.session_state["bi_cf_store"] == clicked_st else clicked_st
+                    if new_st != st.session_state["bi_cf_store"]:
+                        st.session_state["bi_cf_store"] = new_st
+                        st.rerun()
 
     with r2_c3:
         with st.container(border=True):
-            st.markdown("**Day-of-Week Waste Exposure**")
+            st.markdown("**Day-of-Week Waste Exposure** *(click day to filter)*")
+            wd_src = flt if st.session_state["bi_cf_weekday"] is None else base_flt
+            if quarter_sel != "All Quarters":
+                wd_src = wd_src[wd_src["quarter"] == quarter_sel]
             wd_df = (
-                flt.groupby("weekday", as_index=False)["est_waste_units"]
-                .sum()
+                wd_src.groupby("weekday", as_index=False)
+                .agg(est_waste_units=("est_waste_units", "sum"), units_sold=("units_sold", "sum"))
                 .sort_values("est_waste_units", ascending=True)
             )
-            fig6, ax6 = plt.subplots(figsize=(4.4, 2.75))
-            style_matplotlib_axes(ax6, fig6)
-            bars6 = ax6.barh(wd_df["weekday"].str[:3], wd_df["est_waste_units"], color="#788C5D", height=0.56)
-            max_w6 = max(float(wd_df["est_waste_units"].max()), 1.0)
-            ax6.set_xlim(0, max_w6 * 1.25)
-            for b in bars6:
-                w_val = b.get_width()
-                ax6.text(
-                    w_val + max_w6 * 0.03,
-                    b.get_y() + b.get_height() / 2.0,
-                    _fmt_compact(w_val),
-                    va="center",
-                    fontsize=8.2,
-                    fontweight="bold",
-                    color=PALETTE["ink"],
+            if HAS_PLOTLY and not wd_df.empty:
+                wd_colors = [
+                    "#788C5D" if (st.session_state["bi_cf_weekday"] in (None, w_nm)) else "#E8E6DC"
+                    for w_nm in wd_df["weekday"]
+                ]
+                fig6 = go.Figure(
+                    go.Bar(
+                        x=wd_df["est_waste_units"],
+                        y=wd_df["weekday"].str[:3],
+                        orientation="h",
+                        customdata=np.stack([wd_df["weekday"], wd_df["units_sold"]], axis=-1),
+                        text=[_fmt_compact(v) for v in wd_df["est_waste_units"]],
+                        textposition="outside",
+                        cliponaxis=False,
+                        marker={"color": wd_colors},
+                        hovertemplate="<b>%{customdata[0]}</b><br>Overstock Waste: %{x:,.1f} units<br>Units Sold: %{customdata[1]:,.0f}<extra></extra>",
+                    )
                 )
-            ax6.set_xlabel("Overstock Waste (Units)")
-            plt.tight_layout()
-            st.pyplot(fig6)
-            plt.close(fig6)
+                _editorial_plotly_layout(fig6, height=255, margin={"l": 10, "r": 44, "t": 8, "b": 26})
+                fig6.update_xaxes(title_text="Overstock Waste (Units)", range=[0, float(wd_df["est_waste_units"].max()) * 1.25])
+                ev6 = st.plotly_chart(fig6, theme=None, config=p_cfg, key="pbi_c6_wday", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
+                pt6 = _extract_plotly_clicked_point(ev6)
+                if pt6 and "customdata" in pt6:
+                    clicked_wd = str(pt6["customdata"][0])
+                    new_wd = None if st.session_state["bi_cf_weekday"] == clicked_wd else clicked_wd
+                    if new_wd != st.session_state["bi_cf_weekday"]:
+                        st.session_state["bi_cf_weekday"] = new_wd
+                        st.rerun()
 
-    # Bottom Strip: 16-Class Produce Quality & Rotten Detection F1 Breakdown across all 8 Fruits
+    # Bottom Strip: 16-Class Produce Spoilage F1 + Filtered Slice CSV Export
     if df_per_cls is not None and not df_per_cls.empty:
         with st.container(border=True):
             b_l, b_r = st.columns([1.45, 1.0])
             with b_l:
-                st.markdown("**16-Class Produce Spoilage Inspection · Per-Fruit Rotten Detection Accuracy (F1-Score)**")
+                st.markdown("**16-Class Produce Spoilage Inspection · Per-Fruit Rotten Detection F1-Score**")
                 rotten_cls = df_per_cls[df_per_cls["class_name"].str.startswith("Rotten")].copy()
                 rotten_cls["fruit"] = rotten_cls["class_name"].str.replace("Rotten", "", regex=False)
                 rotten_cls = rotten_cls.sort_values("f1_score", ascending=True)
-                fig7, ax7 = plt.subplots(figsize=(6.4, 2.25))
-                style_matplotlib_axes(ax7, fig7)
-                bars7 = ax7.barh(rotten_cls["fruit"], rotten_cls["f1_score"] * 100.0, color="#C96442", height=0.55)
-                ax7.set_xlim(88, 103)
-                for b in bars7:
-                    v7 = b.get_width()
-                    ax7.text(v7 + 0.35, b.get_y() + b.get_height() / 2.0, f"{v7:.1f}%", va="center", fontsize=8.2, fontweight="bold")
-                ax7.set_xlabel("Unseen Test Rotten F1-Score (%)")
-                plt.tight_layout()
-                st.pyplot(fig7)
-                plt.close(fig7)
+                if HAS_PLOTLY:
+                    fig7 = go.Figure(
+                        go.Bar(
+                            x=rotten_cls["f1_score"] * 100.0,
+                            y=rotten_cls["fruit"],
+                            orientation="h",
+                            text=[f"{v * 100:.1f}%" for v in rotten_cls["f1_score"]],
+                            textposition="outside",
+                            cliponaxis=False,
+                            marker={"color": "#C96442"},
+                            customdata=np.stack([rotten_cls["precision"] * 100.0, rotten_cls["recall"] * 100.0], axis=-1),
+                            hovertemplate="<b>Rotten %{y}</b><br>F1-Score: %{x:.2f}%<br>Precision: %{customdata[0]:.2f}% · Recall: %{customdata[1]:.2f}%<extra></extra>",
+                        )
+                    )
+                    _editorial_plotly_layout(fig7, height=220, margin={"l": 10, "r": 48, "t": 6, "b": 24})
+                    fig7.update_xaxes(title_text="Unseen Holdout Rotten F1-Score (%)", range=[85, 104])
+                    st.plotly_chart(fig7, theme=None, config=p_cfg, key="pbi_c7_f1", **_PLOTLY_WIDTH_KW)
             with b_r:
-                st.markdown("**Actionable Retail Takeaways**")
+                st.markdown("**Actionable Retail Takeaways & Slice Export**")
                 snap_avg = float(flt.loc[flt["snap"] == 1, "units_sold"].sum()) / max(float(flt.loc[flt["snap"] == 1, "days_count"].sum()), 1.0)
                 reg_avg = float(flt.loc[flt["snap"] == 0, "units_sold"].sum()) / max(float(flt.loc[flt["snap"] == 0, "days_count"].sum()), 1.0)
                 lift_txt = f"+{((snap_avg / reg_avg - 1.0) * 100):.1f}%" if (snap_avg > 0 and reg_avg > 0) else "Filtered slice"
                 top_store_row = st_df.iloc[-1]["store_id"] if not st_df.empty else "N/A"
                 top_wd_row = wd_df.iloc[-1]["weekday"] if not wd_df.empty else "Mid-Week"
                 st.markdown(
-                    f"<ul class='fw-muted' style='padding-left:1.1rem;margin-top:0.35rem;line-height:1.65;'>"
-                    f"<li><strong>Peak Overstock Day:</strong> <code>{top_wd_row}</code> shows the highest unsold buffer exposure — tighten pre-midweek replenishment using the ML lag forecast.</li>"
-                    f"<li><strong>Priority Store Audit:</strong> <code>{top_store_row}</code> leads perishable buffer exposure in this slice.</li>"
-                    f"<li><strong>SNAP Replenishment Lift:</strong> Daily demand shifts by <strong>{lift_txt}</strong> during active SNAP windows.</li>"
-                    f"<li><strong>Automated Vision Triage:</strong> Deploying <code>ViT-B/32</code> across 8 produce lines isolates spoiled batches at <strong>98.54%</strong> accuracy before cross-contamination.</li>"
+                    f"<ul class='fw-muted' style='padding-left:1.1rem;margin-top:0.35rem;line-height:1.6;'>"
+                    f"<li><strong>Peak Overstock Day:</strong> <code>{top_wd_row}</code> carries highest unsold buffer exposure.</li>"
+                    f"<li><strong>Priority Store Audit:</strong> <code>{top_store_row}</code> leads perishable waste exposure in this slice.</li>"
+                    f"<li><strong>SNAP Replenishment Lift:</strong> Daily demand shifts by <strong>{lift_txt}</strong> on active SNAP days.</li>"
                     f"</ul>",
                     unsafe_allow_html=True,
+                )
+                st.download_button(
+                    label="Export Active Filtered BI Slice (CSV)",
+                    data=flt.to_csv(index=False).encode("utf-8"),
+                    file_name="FoodWiseAI_Filtered_BI_Slice.csv",
+                    mime="text/csv",
+                    key="bi_dl_csv",
                 )
 
 
@@ -1418,152 +1531,571 @@ def render_demand_forecast() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Page 3 — Fruit Freshness Classification (Deep Learning)
+# Page 3 — Fruit Freshness, Waste & Profit/Loss Intelligence (DL + ML Bridge)
 # ---------------------------------------------------------------------------
+def _predict_single_fruit_pil(image: Image.Image, dl_model: Any, class_names: list[str]) -> dict[str, Any]:
+    input_shape = getattr(dl_model, "input_shape", None)
+    if isinstance(input_shape, list):
+        input_shape = input_shape[0]
+    target_h = int(input_shape[1]) if (input_shape and len(input_shape) >= 3 and input_shape[1]) else 224
+    target_w = int(input_shape[2]) if (input_shape and len(input_shape) >= 3 and input_shape[2]) else 224
+
+    if hasattr(dl_model, "predict_pil"):
+        probs = np.asarray(dl_model.predict_pil(image), dtype=np.float64)
+    else:
+        w_im, h_im = image.size
+        side = min(w_im, h_im)
+        c_crop = image.crop(((w_im - side) // 2, (h_im - side) // 2, (w_im + side) // 2, (h_im + side) // 2))
+        resized = c_crop.resize((target_w, target_h))
+        arr = np.asarray(resized, dtype=np.float32)
+        has_rescaling = any(
+            "rescaling" in layer.__class__.__name__.lower() for layer in getattr(dl_model, "layers", [])
+        )
+        if not has_rescaling:
+            arr = arr / 255.0
+        preds = dl_model.predict(np.expand_dims(arr, axis=0), verbose=0)[0]
+        probs = np.asarray(preds, dtype=np.float64)
+        if probs.ndim == 0 or len(probs) == 1:
+            p_val = float(probs[0]) if probs.ndim > 0 else float(probs)
+            probs = np.array([1.0 - p_val, p_val])
+        elif not np.isclose(probs.sum(), 1.0, atol=1e-2) or probs.min() < 0:
+            exp_p = np.exp(probs - np.max(probs))
+            probs = exp_p / exp_p.sum()
+
+    top_idx = int(np.argmax(probs))
+    top_label = class_names[top_idx] if top_idx < len(class_names) else f"Class_{top_idx}"
+    top_conf = float(probs[top_idx]) * 100.0
+    condition, fruit_name = parse_fruit_label(top_label)
+
+    rotten_cert = sum(
+        float(probs[i]) * 100.0
+        for i, lbl in enumerate(class_names[: len(probs)])
+        if parse_fruit_label(lbl)[0] == "Rotten"
+    )
+    fresh_cert = max(0.0, 100.0 - rotten_cert)
+
+    # Calibrated batch cull/spoilage rate (%) from visual rotten certainty + handling baseline
+    if condition == "Rotten":
+        est_waste_pct = min(96.0, max(35.0, 0.88 * rotten_cert + 6.0))
+    else:
+        # Fresh sample still carries minor sorting shrink proportional to borderline rotten probability
+        est_waste_pct = min(34.0, max(2.0, 0.65 * rotten_cert + 2.0))
+
+    return {
+        "probs": probs,
+        "top_label": top_label,
+        "top_conf": top_conf,
+        "condition": condition,
+        "fruit_name": fruit_name,
+        "rotten_cert": rotten_cert,
+        "fresh_cert": fresh_cert,
+        "est_waste_pct": est_waste_pct,
+        "target_w": target_w,
+        "target_h": target_h,
+    }
+
+
+def _estimate_ml_daily_demand_kg(
+    ml_model: Any | None,
+    store_id: str,
+    dept_id: str,
+    sell_price: float,
+    snap_active: bool,
+    is_weekend: bool,
+) -> float:
+    state_id = store_id.split("_")[0]
+    payload: dict[str, Any] = {
+        "state_id": state_id,
+        "store_id": store_id,
+        "cat_id": "FOODS",
+        "dept_id": dept_id,
+        "sell_price": float(sell_price),
+        "snap": int(snap_active),
+        "snap_CA": int(snap_active and state_id == "CA"),
+        "snap_TX": int(snap_active and state_id == "TX"),
+        "snap_WI": int(snap_active and state_id == "WI"),
+        "is_weekend": int(is_weekend),
+        "has_event": 0,
+        "lag_7": 24.0,
+        "lag_28": 21.5,
+        "rolling_mean_7": 23.2,
+        "rolling_mean_28": 22.0,
+    }
+    if ml_model is not None:
+        try:
+            in_df = pd.DataFrame([payload])
+            if hasattr(ml_model, "feature_names_in_"):
+                exp_cols = list(ml_model.feature_names_in_)
+                for c in exp_cols:
+                    if c not in in_df.columns:
+                        in_df[c] = 0
+                in_df = in_df[exp_cols]
+            pred_units = max(4.0, float(ml_model.predict(in_df)[0]))
+            # Scale SKU unit velocity to store produce crate pull (kg/day)
+            return round(pred_units * 1.35, 1)
+        except Exception:
+            pass
+    base = 22.5 * (1.14 if snap_active else 1.0) * (1.12 if is_weekend else 1.0)
+    return round(max(6.0, base * min(1.25, 3.0 / max(sell_price, 0.5))), 1)
+
+
+def compute_batch_financials(
+    est_waste_pct: float,
+    condition: str,
+    batch_kg: float,
+    cost_kg: float,
+    price_kg: float,
+    markdown_pct: float,
+    ml_daily_demand_kg: float,
+    base_shelf_days: int,
+) -> dict[str, float | str | bool]:
+    purchase_cost = batch_kg * cost_kg
+    immediate_waste_kg = batch_kg * (est_waste_pct / 100.0)
+    sellable_now_kg = max(0.0, batch_kg - immediate_waste_kg)
+    direct_waste_cost = immediate_waste_kg * cost_kg
+
+    # Effective remaining shelf-life window adjusted by visual freshness state
+    if condition == "Rotten" or est_waste_pct >= 50.0:
+        eff_shelf_days = 0.5
+    elif est_waste_pct >= 15.0:
+        eff_shelf_days = max(1.0, base_shelf_days * 0.45)
+    else:
+        eff_shelf_days = float(base_shelf_days)
+
+    # Strategy 1: Hold Full Retail Price (un-cleared stock beyond shelf-life spoils)
+    full_price_capacity_kg = ml_daily_demand_kg * eff_shelf_days
+    sold_full_kg = min(sellable_now_kg, full_price_capacity_kg)
+    secondary_spoilage_kg = max(0.0, sellable_now_kg - sold_full_kg)
+    total_waste_full_kg = immediate_waste_kg + secondary_spoilage_kg
+    rev_full = sold_full_kg * price_kg
+    profit_full = rev_full - purchase_cost
+
+    # Strategy 2: AI Smart Flash Markdown (price elasticity boosts daily pull by ~1.85x markdown%)
+    md_frac = max(0.0, min(0.75, markdown_pct / 100.0))
+    elasticity_lift = 1.0 + 1.85 * md_frac
+    md_daily_demand_kg = ml_daily_demand_kg * elasticity_lift
+    sold_md_kg = min(sellable_now_kg, md_daily_demand_kg * eff_shelf_days)
+    md_price_kg = price_kg * (1.0 - md_frac)
+    rev_md = sold_md_kg * md_price_kg
+    profit_md = rev_md - purchase_cost
+
+    # Strategy 3: Dock Rejection / Supplier Quality Credit Claim (recovers 85% wholesale credit on high-defect lots)
+    supplier_credit_recovery = purchase_cost * 0.85 if est_waste_pct >= 30.0 else purchase_cost * 0.40
+    profit_claim = supplier_credit_recovery - purchase_cost  # Net handling/restocking variance
+
+    # Break-even waste % at full sell-through
+    breakeven_waste_pct = max(0.0, ((price_kg - cost_kg) / max(price_kg, 0.01)) * 100.0)
+
+    # Pick optimal commercial action
+    if est_waste_pct >= 45.0:
+        best_strategy = "Reject Batch / Claim Supplier Credit"
+        best_profit = profit_claim
+        recommended_action = (
+            f"Spoilage exposure ({est_waste_pct:.1f}%) exceeds break-even ({breakeven_waste_pct:.1f}%). "
+            f"Quarantine batch at receiving dock and file supplier credit claim."
+        )
+    elif profit_md > profit_full + 1.50:
+        best_strategy = f"Apply -{markdown_pct:.0f}% Smart Flash Markdown"
+        best_profit = profit_md
+        delta_gain = profit_md - profit_full
+        recommended_action = (
+            f"ML demand ({ml_daily_demand_kg:.1f} kg/day) leaves {secondary_spoilage_kg:.1f} kg unsold before spoilage. "
+            f"A -{markdown_pct:.0f}% flash markdown lifts velocity to {md_daily_demand_kg:.1f} kg/day and recovers +${delta_gain:.2f}."
+        )
+    else:
+        best_strategy = "Sell at Standard Full Retail Price"
+        best_profit = profit_full
+        recommended_action = (
+            f"ML demand ({ml_daily_demand_kg:.1f} kg/day) clears all {sellable_now_kg:.1f} kg sellable stock within "
+            f"{eff_shelf_days:.1f} days — maintain full margin (${price_kg:.2f}/kg)."
+        )
+
+    net_margin_pct = (profit_full / max(rev_full, 0.01)) * 100.0 if rev_full > 0 else -100.0
+
+    return {
+        "purchase_cost": purchase_cost,
+        "immediate_waste_kg": immediate_waste_kg,
+        "total_waste_full_kg": total_waste_full_kg,
+        "sellable_now_kg": sellable_now_kg,
+        "direct_waste_cost": direct_waste_cost,
+        "secondary_spoilage_kg": secondary_spoilage_kg,
+        "breakeven_waste_pct": breakeven_waste_pct,
+        "rev_full": rev_full,
+        "profit_full": profit_full,
+        "rev_md": rev_md,
+        "profit_md": profit_md,
+        "profit_claim": profit_claim,
+        "is_profitable_full": profit_full >= 0.0,
+        "net_margin_pct": net_margin_pct,
+        "eff_shelf_days": eff_shelf_days,
+        "md_daily_demand_kg": md_daily_demand_kg,
+        "best_strategy": best_strategy,
+        "best_profit": best_profit,
+        "recommended_action": recommended_action,
+    }
+
+
 def render_fruit_freshness() -> None:
-    st.markdown("# Fruit Freshness Inspection · 16-Class Vision")
+    st.markdown("# Fruit Freshness, Waste & Profit/Loss Intelligence")
     st.markdown(
-        "<p class='fw-muted'>Upload a fruit photograph to classify freshness and retrieve shelf-handling actions.</p>",
+        "<p class='fw-muted'>Upload <strong>one photo</strong> or an <strong>entire multi-image supplier shipment</strong> "
+        "to inspect freshness, quantify waste (kg &amp; $), evaluate Profit vs. Loss, and optimize markdown pricing with M5 ML demand.</p>",
         unsafe_allow_html=True,
     )
 
-    with st.spinner("Loading 16-Class Vision Model (cached after first load)..."):
+    with st.spinner("Loading 16-Class Vision Model & M5 Demand Engine (cached after first load)..."):
         dl_model, dl_model_path, dl_err = load_dl_model()
+        ml_model, _, _ = load_ml_model()
     class_names, classes_loaded = load_fruit_classes()
     df_dl_comp = load_csv_safe(DL_COMPARISON_PATH)
 
-    up_col, res_col = st.columns([1.0, 1.15])
+    uploaded_files = st.file_uploader(
+        "Upload Fruit Photo(s) — Single Item or Multi-Image Shipment Batch (JPG / PNG / WEBP)",
+        type=["jpg", "jpeg", "png", "webp"],
+        accept_multiple_files=True,
+    )
 
-    with up_col:
-        uploaded = st.file_uploader(
-            "Upload Fruit Image (JPG / PNG / WEBP)",
-            type=["jpg", "jpeg", "png", "webp"],
+    if not uploaded_files:
+        status_note = (
+            f"Connected to `{dl_model_path.name}` ({len(class_names)} classes) + M5 LightGBM Demand Bridge."
+            if dl_model is not None
+            else "Awaiting `dl/model/best_cnn_fruits.keras` and `dl/outputs/class_names.json`."
         )
-        if uploaded is not None:
-            image = Image.open(uploaded).convert("RGB")
-            st.image(image, caption=f"{uploaded.name} ({image.size[0]}×{image.size[1]} px)", **_IMG_WIDTH_KW)
+        st.markdown(
+            f"""
+            <div class="fw-card">
+                <div class="fw-card-title">Ready for Produce &amp; Commercial Profitability Inspection</div>
+                <p class="fw-muted">
+                    Drag-and-drop one or multiple fruit photographs above (Apple, Banana, Grape, Guava, Jujube, Orange,
+                    Pomegranate, or Strawberry) to run automated vision quality triage, batch waste estimation,
+                    <strong>Profit vs. Loss</strong> calculation, and <strong>ML-driven smart markdown pricing</strong>.
+                </p>
+                <p class="fw-muted" style="margin-bottom:0;"><strong>Engine status:</strong> {status_note}</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    elif dl_model is None:
+        st.warning("Vision model is not yet available in `dl/model/`.")
+        if dl_err:
+            st.error(f"Model load error: {dl_err}")
+    else:
+        # Run 16-class vision inference across all uploaded images
+        inspections: list[dict[str, Any]] = []
+        for uf in uploaded_files:
+            pil_im = Image.open(uf).convert("RGB")
+            pred = _predict_single_fruit_pil(pil_im, dl_model, class_names)
+            pred["filename"] = uf.name
+            pred["image"] = pil_im
+            inspections.append(pred)
 
-    with res_col:
-        if uploaded is None:
-            status_note = (
-                f"Connected to `{dl_model_path.name}` ({len(class_names)} classes)."
-                if dl_model is not None
-                else "Awaiting `dl/model/best_cnn_fruits.keras` and `dl/outputs/class_names.json` from the DL teammate."
-            )
-            st.markdown(
-                f"""
-                <div class="fw-card">
-                    <div class="fw-card-title">Ready for Produce Inspection</div>
-                    <p class="fw-muted">
-                        Select or drag-and-drop a fruit photo on the left to evaluate surface freshness across
-                        Apple, Banana, Grape, Guava, Jujube, Orange, Pomegranate, and Strawberry.
-                    </p>
-                    <p class="fw-muted" style="margin-bottom:0;"><strong>Model status:</strong> {status_note}</p>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-        elif dl_model is None:
-            st.markdown(
-                f"""
-                <div class="fw-card">
-                    <span class="fw-pill fw-pill-pending">Model Pending Upload</span>
-                    <div class="fw-card-title" style="margin-top:0.65rem;">Image Verified & Preprocessed</div>
-                    <p class="fw-muted">
-                        Image loaded cleanly in RGB ({image.size[0]}×{image.size[1]} px).
-                        Live classification will activate automatically as soon as the DL teammate pushes
-                        <code>dl/model/best_cnn_fruits.keras</code> and <code>dl/outputs/class_names.json</code>.
-                    </p>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            if dl_err:
-                st.error(f"Model load error: {dl_err}")
-        else:
-            input_shape = getattr(dl_model, "input_shape", None)
-            if isinstance(input_shape, list):
-                input_shape = input_shape[0]
-            target_h = int(input_shape[1]) if (input_shape and len(input_shape) >= 3 and input_shape[1]) else 224
-            target_w = int(input_shape[2]) if (input_shape and len(input_shape) >= 3 and input_shape[2]) else 224
+        # Primary fruit defaults from first or dominant detected fruit
+        dominant_fruit = pd.Series([x["fruit_name"] for x in inspections]).mode().iloc[0]
+        econ_default = FRUIT_ECONOMICS.get(
+            dominant_fruit,
+            {"cost_kg": 1.60, "price_kg": 3.10, "batch_kg": 40.0, "shelf_days": 5, "dept_id": "FOODS_2"},
+        )
 
-            if hasattr(dl_model, "predict_pil"):
-                probs = dl_model.predict_pil(image)
+        # Commercial & ML Store Context Controls
+        with st.container(border=True):
+            st.markdown(f"**Commercial Batch & M5 Store Demand Parameters** *(Auto-loaded for {dominant_fruit} — customize freely)*")
+            c1, c2, c3, c4, c5, c6 = st.columns([1.05, 1.0, 1.0, 1.15, 0.95, 0.95])
+            batch_kg_each = c1.number_input(
+                "Crate / Batch Weight (kg)",
+                min_value=1.0,
+                max_value=5000.0,
+                value=float(econ_default["batch_kg"]),
+                step=5.0,
+                key=f"fin_kg_{dominant_fruit}",
+            )
+            cost_kg = c2.number_input(
+                "Purchase Cost ($/kg)",
+                min_value=0.10,
+                max_value=50.0,
+                value=float(econ_default["cost_kg"]),
+                step=0.05,
+                key=f"fin_cost_{dominant_fruit}",
+            )
+            price_kg = c3.number_input(
+                "Retail Sell Price ($/kg)",
+                min_value=0.20,
+                max_value=80.0,
+                value=float(econ_default["price_kg"]),
+                step=0.05,
+                key=f"fin_price_{dominant_fruit}",
+            )
+            markdown_pct = c4.slider(
+                "Flash Markdown (%)",
+                min_value=5,
+                max_value=60,
+                value=25,
+                step=5,
+                key="fin_md_pct",
+            )
+            store_sel = c5.selectbox(
+                "Target Store (ML)",
+                ["CA_1", "CA_2", "CA_3", "CA_4", "TX_1", "TX_2", "TX_3", "WI_1", "WI_2", "WI_3"],
+                index=0,
+                key="fin_store_ml",
+            )
+            snap_day = c6.selectbox(
+                "Demand Regime",
+                ["SNAP + Weekend", "SNAP Weekday", "Regular Weekend", "Regular Weekday"],
+                index=1,
+                key="fin_regime_ml",
+            )
+
+        is_snap = "SNAP" in snap_day
+        is_wknd = "Weekend" in snap_day
+
+        # Compute per-sample financial + ML-DL bridge metrics
+        audit_rows: list[dict[str, Any]] = []
+        for item in inspections:
+            f_econ = FRUIT_ECONOMICS.get(item["fruit_name"], econ_default)
+            ml_vel = _estimate_ml_daily_demand_kg(
+                ml_model=ml_model,
+                store_id=store_sel,
+                dept_id=str(f_econ["dept_id"]),
+                sell_price=price_kg,
+                snap_active=is_snap,
+                is_weekend=is_wknd,
+            )
+            fin = compute_batch_financials(
+                est_waste_pct=float(item["est_waste_pct"]),
+                condition=str(item["condition"]),
+                batch_kg=float(batch_kg_each),
+                cost_kg=float(cost_kg),
+                price_kg=float(price_kg),
+                markdown_pct=float(markdown_pct),
+                ml_daily_demand_kg=ml_vel,
+                base_shelf_days=int(f_econ["shelf_days"]),
+            )
+            item["ml_daily_demand_kg"] = ml_vel
+            item["fin"] = fin
+            audit_rows.append({
+                "Image File": item["filename"],
+                "Detected Class": f"{item['condition']} {item['fruit_name']}",
+                "Condition": item["condition"],
+                "Class Confidence (%)": round(item["top_conf"], 1),
+                "Rotten Certainty (%)": round(item["rotten_cert"], 1),
+                "Batch Weight (kg)": round(batch_kg_each, 1),
+                "Est. Waste (%)": round(item["est_waste_pct"], 1),
+                "Est. Waste (kg)": round(float(fin["total_waste_full_kg"]), 2),
+                "Waste Cost ($)": round(float(fin["direct_waste_cost"]), 2),
+                "Purchase Cost ($)": round(float(fin["purchase_cost"]), 2),
+                "Full-Price Revenue ($)": round(float(fin["rev_full"]), 2),
+                "Full-Price Profit/Loss ($)": round(float(fin["profit_full"]), 2),
+                "Smart Markdown Profit/Loss ($)": round(float(fin["profit_md"]), 2),
+                "Break-Even Waste (%)": round(float(fin["breakeven_waste_pct"]), 1),
+                "ML Daily Demand (kg/day)": ml_vel,
+                "Profit Verdict": "PROFITABLE" if bool(fin["is_profitable_full"]) else "NET LOSS",
+                "Optimal Commercial Decision": str(fin["best_strategy"]),
+            })
+
+        audit_df = pd.DataFrame(audit_rows)
+
+        # -------------------------------------------------------------------
+        # Multi-Image Shipment Receiving Triage Banner (when 2+ photos uploaded)
+        # -------------------------------------------------------------------
+        if len(inspections) > 1:
+            fresh_cnt = sum(1 for x in inspections if x["condition"] == "Fresh")
+            rotten_cnt = len(inspections) - fresh_cnt
+            mean_waste_pct = float(audit_df["Est. Waste (%)"].mean())
+            tot_batch_kg = float(audit_df["Batch Weight (kg)"].sum())
+            tot_waste_kg = float(audit_df["Est. Waste (kg)"].sum())
+            tot_profit_full = float(audit_df["Full-Price Profit/Loss ($)"].sum())
+            tot_profit_opt = sum(float(x["fin"]["best_profit"]) for x in inspections)
+
+            if mean_waste_pct >= 40.0 or rotten_cnt / len(inspections) >= 0.5:
+                gate_verdict = "REJECT SHIPMENT AT DOCK"
+                gate_pill = "fw-pill-pending"
+            elif mean_waste_pct >= 15.0 or rotten_cnt > 0:
+                gate_verdict = "ACCEPT WITH SUPPLIER DISCOUNT & FLASH MARKDOWN"
+                gate_pill = "fw-pill-pending"
             else:
-                w_im, h_im = image.size
-                side = min(w_im, h_im)
-                c_crop = image.crop(((w_im - side) // 2, (h_im - side) // 2, (w_im + side) // 2, (h_im + side) // 2))
-                resized = c_crop.resize((target_w, target_h))
-                arr = np.asarray(resized, dtype=np.float32)
-                has_rescaling = any(
-                    "rescaling" in layer.__class__.__name__.lower() for layer in getattr(dl_model, "layers", [])
-                )
-                if not has_rescaling:
-                    arr = arr / 255.0
-                batch = np.expand_dims(arr, axis=0)
-                preds = dl_model.predict(batch, verbose=0)[0]
-                probs = np.asarray(preds, dtype=np.float64)
-                if probs.ndim == 0 or len(probs) == 1:
-                    p_val = float(probs[0]) if probs.ndim > 0 else float(probs)
-                    probs = np.array([1.0 - p_val, p_val])
-                elif not np.isclose(probs.sum(), 1.0, atol=1e-2) or probs.min() < 0:
-                    exp_p = np.exp(probs - np.max(probs))
-                    probs = exp_p / exp_p.sum()
+                gate_verdict = "APPROVE SHIPMENT FOR FULL RETAIL DISPLAY"
+                gate_pill = "fw-pill-ready"
 
-            top_idx = int(np.argmax(probs))
-            top_label = class_names[top_idx] if top_idx < len(class_names) else f"Class_{top_idx}"
-            top_conf = float(probs[top_idx]) * 100.0
-            condition, fruit_name = parse_fruit_label(top_label)
-
-            is_fresh = condition == "Fresh"
-            pill_cls = "fw-pill-ready" if is_fresh else "fw-pill-pending"
-            action_text = (
-                "Approve for standard retail display and normal shelf rotation."
-                if is_fresh and top_conf >= 75.0
-                else (
-                    "Borderline confidence — flag batch for priority front-of-shelf placement or end-of-day markdown."
-                    if is_fresh
-                    else "Remove from retail display immediately to prevent adjacent spoilage and log supplier batch waste."
-                )
-            )
-
-            st.markdown(
-                f"""
-                <div class="fw-card">
-                    <span class="fw-pill {pill_cls}">{condition}</span>
-                    <div class="fw-serif" style="font-size:1.6rem;margin-top:0.55rem;">
-                        {condition} {fruit_name}
-                    </div>
-                    <div class="fw-muted" style="margin-top:0.2rem;">
-                        Class Confidence: <strong>{top_conf:.1f}%</strong> · {condition} Certainty: <strong>{sum(float(probs[i])*100.0 for i, lbl in enumerate(class_names[:len(probs)]) if parse_fruit_label(lbl)[0] == condition):.1f}%</strong> · Aspect-preserving {target_w}×{target_h}px TTA
-                    </div>
-                    <hr style="margin:0.9rem 0;">
-                    <div class="fw-muted"><strong>Recommended Store Action:</strong> {action_text}</div>
-                </div>
-                """,
+            st.markdown("### Multi-Image Supplier Shipment Audit Summary")
+            b_k1, b_k2, b_k3, b_k4, b_k5 = st.columns(5)
+            b_k1.markdown(_bi_kpi_html("Inspected Samples", f"{len(inspections)} Crates", f"{fresh_cnt} Fresh · {rotten_cnt} Rotten", alt=(rotten_cnt == 0)), unsafe_allow_html=True)
+            b_k2.markdown(_bi_kpi_html("Total Shipment Waste", f"{tot_waste_kg:.1f} kg", f"{mean_waste_pct:.1f}% of {tot_batch_kg:.0f} kg"), unsafe_allow_html=True)
+            b_k3.markdown(_bi_kpi_html("Baseline P&L (Full Price)", f"${tot_profit_full:+,.2f}", "PROFITABLE" if tot_profit_full >= 0 else "NET LOSS", alt=(tot_profit_full >= 0)), unsafe_allow_html=True)
+            b_k4.markdown(_bi_kpi_html("AI-Optimized P&L", f"${tot_profit_opt:+,.2f}", f"Saves +${max(0.0, tot_profit_opt - tot_profit_full):.2f}", alt=True), unsafe_allow_html=True)
+            b_k5.markdown(
+                f"<div class='fw-bi-kpi'><div class='fw-bi-kpi-lbl'>Receiving Gate Decision</div>"
+                f"<div style='margin-top:0.25rem;'><span class='fw-pill {gate_pill}'>{gate_verdict}</span></div></div>",
                 unsafe_allow_html=True,
             )
 
+            st.markdown("<div style='height:0.55rem;'></div>", unsafe_allow_html=True)
+            st.dataframe(audit_df, hide_index=True, **_DF_WIDTH_KW)
+
+            selected_idx = st.selectbox(
+                "Inspect Individual Crate Photo & Financial Breakdown:",
+                options=list(range(len(inspections))),
+                format_func=lambda idx: f"Sample #{idx + 1}: {inspections[idx]['filename']} — {inspections[idx]['condition']} {inspections[idx]['fruit_name']} (P&L: ${inspections[idx]['fin']['profit_full']:+.2f})",
+                key="batch_sample_sel",
+            )
+        else:
+            selected_idx = 0
+
+        # -------------------------------------------------------------------
+        # Detailed Single-Sample Vision + Waste + Profit/Loss + ML-DL Bridge View
+        # -------------------------------------------------------------------
+        cur = inspections[selected_idx]
+        fin = cur["fin"]
+        image = cur["image"]
+        probs = cur["probs"]
+        condition = cur["condition"]
+        fruit_name = cur["fruit_name"]
+        is_fresh = condition == "Fresh"
+        is_prof = bool(fin["is_profitable_full"])
+
+        up_col, res_col = st.columns([0.92, 1.28])
+        with up_col:
+            st.image(image, caption=f"{cur['filename']} ({image.size[0]}×{image.size[1]} px)", **_IMG_WIDTH_KW)
+
+            # Top-3 Class Confidence Chart
             top_k = min(3, len(probs))
             top_indices = np.argsort(probs)[::-1][:top_k][::-1]
             labels_k = [class_names[i] if i < len(class_names) else f"Class_{i}" for i in top_indices]
             scores_k = [float(probs[i]) * 100.0 for i in top_indices]
-            colors_k = [
-                PALETTE["sage"] if parse_fruit_label(lbl)[0] == "Fresh" else PALETTE["terracotta"]
-                for lbl in labels_k
-            ]
+            colors_k = [PALETTE["sage"] if parse_fruit_label(lbl)[0] == "Fresh" else PALETTE["terracotta"] for lbl in labels_k]
+            if HAS_PLOTLY:
+                fig_k = go.Figure(
+                    go.Bar(
+                        x=scores_k,
+                        y=labels_k,
+                        orientation="h",
+                        text=[f"{s:.1f}%" for s in scores_k],
+                        textposition="outside",
+                        cliponaxis=False,
+                        marker={"color": colors_k},
+                    )
+                )
+                _editorial_plotly_layout(fig_k, height=185, margin={"l": 10, "r": 46, "t": 10, "b": 24})
+                fig_k.update_xaxes(title_text="Vision Confidence (%)", range=[0, 114])
+                st.plotly_chart(fig_k, theme=None, config={"displayModeBar": False}, key=f"dl_topk_{selected_idx}", **_PLOTLY_WIDTH_KW)
 
-            fig, ax = plt.subplots(figsize=(5.0, 2.2))
-            style_matplotlib_axes(ax, fig)
-            ax.barh(labels_k, scores_k, color=colors_k, height=0.55)
-            ax.set_xlim(0, 100)
-            ax.set_xlabel("Confidence (%)")
-            plt.tight_layout()
-            st.pyplot(fig)
-            plt.close(fig)
+        with res_col:
+            pill_cls = "fw-pill-ready" if is_fresh else "fw-pill-pending"
+            pnl_pill_cls = "fw-pill-ready" if is_prof else "fw-pill-pending"
+            pnl_badge_txt = (
+                f"PROFITABLE BATCH (+${float(fin['profit_full']):,.2f})"
+                if is_prof
+                else f"NET LOSS ALERT (-${abs(float(fin['profit_full'])):,.2f})"
+            )
+
+            st.markdown(
+                f"""
+                <div class="fw-card">
+                    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+                        <span class="fw-pill {pill_cls}">Vision: {condition}</span>
+                        <span class="fw-pill {pnl_pill_cls}">{pnl_badge_txt}</span>
+                        <span class="fw-pill" style="background:#F2F0E8;color:#141413;border:1px solid #E8E6DC;">
+                            Optimal: {fin['best_strategy']}
+                        </span>
+                    </div>
+                    <div class="fw-serif" style="font-size:1.55rem;margin-top:0.55rem;">
+                        {condition} {fruit_name} · Commercial Batch Diagnosis
+                    </div>
+                    <div class="fw-muted" style="margin-top:0.2rem;">
+                        Class Confidence: <strong>{cur['top_conf']:.1f}%</strong> ·
+                        Rotten Certainty: <strong>{cur['rotten_cert']:.1f}%</strong> ·
+                        Break-Even Waste Ceiling: <strong>{float(fin['breakeven_waste_pct']):.1f}%</strong>
+                    </div>
+                    <hr style="margin:0.75rem 0;">
+                    <div class="fw-muted"><strong>AI Commercial Prescription (DL Freshness + M5 ML Velocity):</strong> {fin['recommended_action']}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # 4 Financial & Waste KPIs for this crate/batch
+            fk1, fk2, fk3, fk4 = st.columns(4)
+            fk1.markdown(
+                _bi_kpi_html(
+                    "Estimated Waste",
+                    f"{float(fin['total_waste_full_kg']):.1f} kg",
+                    f"{cur['est_waste_pct']:.1f}% cull (${float(fin['direct_waste_cost']):.2f})",
+                ),
+                unsafe_allow_html=True,
+            )
+            fk2.markdown(
+                _bi_kpi_html(
+                    "Sellable Yield",
+                    f"{float(fin['sellable_now_kg']):.1f} kg",
+                    f"Shelf window: {float(fin['eff_shelf_days']):.1f} days",
+                    alt=is_fresh,
+                ),
+                unsafe_allow_html=True,
+            )
+            fk3.markdown(
+                _bi_kpi_html(
+                    "Net Profit / Loss",
+                    f"${float(fin['profit_full']):+,.2f}",
+                    f"Rev ${float(fin['rev_full']):.0f} vs Cost ${float(fin['purchase_cost']):.0f}",
+                    alt=is_prof,
+                ),
+                unsafe_allow_html=True,
+            )
+            fk4.markdown(
+                _bi_kpi_html(
+                    "M5 Daily Pull",
+                    f"{cur['ml_daily_demand_kg']:.1f} kg/d",
+                    f"Markdown lift: {float(fin['md_daily_demand_kg']):.1f} kg/d",
+                    alt=True,
+                ),
+                unsafe_allow_html=True,
+            )
+
+            st.markdown("<div style='height:0.55rem;'></div>", unsafe_allow_html=True)
+
+            # 3-Strategy Financial Comparison Chart (Full Price vs Smart Flash Markdown vs Supplier Claim)
+            if HAS_PLOTLY:
+                with st.container(border=True):
+                    st.markdown("**Commercial Strategy Comparison — Net Profit / Loss ($)**")
+                    strat_names = [
+                        "1. Hold Full Price",
+                        f"2. Smart Markdown (-{markdown_pct}%)",
+                        "3. Dock Claim / Reject",
+                    ]
+                    strat_vals = [
+                        float(fin["profit_full"]),
+                        float(fin["profit_md"]),
+                        float(fin["profit_claim"]),
+                    ]
+                    strat_cols = ["#788C5D" if v >= 0 else "#C96442" for v in strat_vals]
+                    fig_s = go.Figure(
+                        go.Bar(
+                            x=strat_names,
+                            y=strat_vals,
+                            text=[f"${v:+,.2f}" for v in strat_vals],
+                            textposition="outside",
+                            cliponaxis=False,
+                            marker={"color": strat_cols},
+                            hovertemplate="<b>%{x}</b><br>Projected Net P&L: $%{y:+,.2f}<extra></extra>",
+                        )
+                    )
+                    lo_y = min(0.0, min(strat_vals) * 1.32)
+                    hi_y = max(10.0, max(strat_vals) * 1.32)
+                    _editorial_plotly_layout(fig_s, height=215, margin={"l": 16, "r": 16, "t": 18, "b": 26})
+                    fig_s.add_hline(y=0, line_dash="dot", line_color="#66645E")
+                    fig_s.update_yaxes(title_text="Net Profit / Loss ($)", range=[lo_y, hi_y])
+                    st.plotly_chart(fig_s, theme=None, config={"displayModeBar": False}, key=f"dl_strat_{selected_idx}", **_PLOTLY_WIDTH_KW)
+
+        # Exportable CSV Receipt Button
+        st.download_button(
+            label="Download Inspection & Profit/Loss Audit Report (CSV)",
+            data=audit_df.to_csv(index=False).encode("utf-8"),
+            file_name="FoodWiseAI_Produce_ProfitLoss_Audit.csv",
+            mime="text/csv",
+            key="dl_export_audit_csv",
+        )
 
     st.markdown("<hr>", unsafe_allow_html=True)
-    st.markdown("### ANN vs. CNN Benchmark")
+    st.markdown("### 4-Model Vision Architecture Benchmark")
     if df_dl_comp is not None and not df_dl_comp.empty:
         st.dataframe(df_dl_comp, hide_index=True, **_DF_WIDTH_KW)
     else:
@@ -1572,10 +2104,7 @@ def render_fruit_freshness() -> None:
             <div class="fw-card">
                 <div class="fw-card-title">Deep Learning Evaluation Metrics</div>
                 <p class="fw-muted" style="margin-bottom:0;">
-                    Awaiting <code>dl/outputs/dl_model_comparison.csv</code> (comparing ANN vs. CNN accuracy, precision, recall, and F1-score).
-                    Class list status: """
-            + ("<code>class_names.json</code> loaded." if classes_loaded else "using default 16-class alphabetical order.")
-            + """
+                    Awaiting <code>dl/outputs/dl_model_comparison.csv</code>.
                 </p>
             </div>
             """,

@@ -1,0 +1,26 @@
+{
+  "name": "FoodWiseEditorial",
+  "dataColors": [
+    "#C96442",
+    "#788C5D",
+    "#D9A066",
+    "#4A6B82",
+    "#8C6D53",
+    "#A85751",
+    "#5C7A67",
+    "#B5895A"
+  ],
+  "background": "#FAF9F5",
+  "foreground": "#141413",
+  "foregroundNeutralSecondary": "#66645E",
+  "foregroundNeutralTertiary": "#8E8B82",
+  "backgroundLight": "#F5F4ED",
+  "backgroundNeutral": "#E8E6DC",
+  "tableAccent": "#C96442",
+  "good": "#788C5D",
+  "neutral": "#D9A066",
+  "bad": "#C96442",
+  "maximum": "#C96442",
+  "center": "#D9A066",
+  "minimum": "#788C5D"
+}

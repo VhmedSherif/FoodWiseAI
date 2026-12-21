@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "Report",
+    "displayName": "FoodWiseAI"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "c9ffa7a1-aad3-5e54-9d55-6d549df782ef"
+  }
+}

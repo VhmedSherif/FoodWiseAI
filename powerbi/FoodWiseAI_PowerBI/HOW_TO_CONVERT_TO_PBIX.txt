@@ -1,0 +1,18 @@
+FoodWiseAI — Power BI Project (PBIP) to PBIX Quick Guide
+=========================================================
+
+1. EXTRACT THIS ZIP FIRST:
+   Right-click 'FoodWiseAI_PowerBI_PBIP.zip' -> 'Extract All...' to a short folder path
+   (for example: C:\FoodWiseAI_PowerBI).
+   Do NOT double-click FoodWiseAI.pbip from inside the compressed ZIP preview.
+
+2. OPEN IN POWER BI DESKTOP:
+   Double-click 'FoodWiseAI.pbip' (or open Power BI Desktop -> File -> Open -> Browse
+   and select 'FoodWiseAI.pbip').
+   If a yellow bar appears at the top saying 'There are pending changes in your queries',
+   click 'Apply changes' — all 4 tables (5,697 M5 rows + 16 Fruit classes + ML/DL benchmarks)
+   are embedded 100% offline inside the model and load in ~1 second without any file path setup.
+
+3. EXPORT TO SINGLE .PBIX FILE:
+   In Power BI Desktop, click File -> Save as -> Change 'Save as type' dropdown at the bottom
+   from (*.pbip) to 'Power BI file (*.pbix)' -> Save as 'FoodWiseAI_Dashboard.pbix'.

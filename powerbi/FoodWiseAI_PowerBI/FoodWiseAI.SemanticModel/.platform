@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "SemanticModel",
+    "displayName": "FoodWiseAI"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "4310be05-9413-54d7-96c5-cea458ad1ad6"
+  }
+}
