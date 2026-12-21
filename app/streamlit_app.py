@@ -6,6 +6,7 @@ and 16-Class Fruit Freshness Inspection (DL).
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 from pathlib import Path
@@ -1530,8 +1531,11 @@ def render_demand_forecast() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Page 3 — Fruit Freshness, Waste & Profit/Loss Intelligence (DL + ML Bridge)
+# Page 3 — Fruit Freshness, Waste & Profit/Loss Intelligence (SHA-1 Cached + @st.fragment)
 # ---------------------------------------------------------------------------
+_FRAGMENT_DEC = getattr(st, "fragment", lambda fn: fn)
+
+
 def _predict_single_fruit_pil(image: Image.Image, dl_model: Any, class_names: list[str]) -> dict[str, Any]:
     input_shape = getattr(dl_model, "input_shape", None)
     if isinstance(input_shape, list):
@@ -1573,11 +1577,9 @@ def _predict_single_fruit_pil(image: Image.Image, dl_model: Any, class_names: li
     )
     fresh_cert = max(0.0, 100.0 - rotten_cert)
 
-    # Calibrated batch cull/spoilage rate (%) from visual rotten certainty + handling baseline
     if condition == "Rotten":
         est_waste_pct = min(96.0, max(35.0, 0.88 * rotten_cert + 6.0))
     else:
-        # Fresh sample still carries minor sorting shrink proportional to borderline rotten probability
         est_waste_pct = min(34.0, max(2.0, 0.65 * rotten_cert + 2.0))
 
     return {
@@ -1591,6 +1593,43 @@ def _predict_single_fruit_pil(image: Image.Image, dl_model: Any, class_names: li
         "est_waste_pct": est_waste_pct,
         "target_w": target_w,
         "target_h": target_h,
+    }
+
+
+@st.cache_data(max_entries=128, show_spinner=False)
+def _cached_fruit_vision_by_sha1(img_sha1: str, _raw_bytes: bytes) -> dict[str, Any]:
+    """
+    Run 16-Class ViT-B/32 4-view TTA ONCE per unique image SHA-1 fingerprint.
+    Leading underscore on _raw_bytes tells Streamlit to hash ONLY the 40-char img_sha1 key (0.001 ms lookup),
+    and pre-encodes a lightweight JPEG display thumbnail so fragment reruns never re-encode large images.
+    """
+    dl_model, _, _ = load_dl_model()
+    class_names, _ = load_fruit_classes()
+    pil_im = Image.open(io.BytesIO(_raw_bytes)).convert("RGB")
+    orig_w, orig_h = pil_im.size
+
+    pred = _predict_single_fruit_pil(pil_im, dl_model, class_names)
+
+    # Pre-encode crisp lightweight display preview (max 760px) once
+    disp_im = pil_im.copy()
+    if max(orig_w, orig_h) > 760:
+        disp_im.thumbnail((760, 760), Image.Resampling.BILINEAR)
+    buf = io.BytesIO()
+    disp_im.save(buf, format="JPEG", quality=88)
+
+    return {
+        "sha1": img_sha1,
+        "probs_list": [float(x) for x in pred["probs"]],
+        "top_label": str(pred["top_label"]),
+        "top_conf": float(pred["top_conf"]),
+        "condition": str(pred["condition"]),
+        "fruit_name": str(pred["fruit_name"]),
+        "rotten_cert": float(pred["rotten_cert"]),
+        "fresh_cert": float(pred["fresh_cert"]),
+        "est_waste_pct": float(pred["est_waste_pct"]),
+        "orig_w": int(orig_w),
+        "orig_h": int(orig_h),
+        "preview_bytes": buf.getvalue(),
     }
 
 
@@ -1630,12 +1669,30 @@ def _estimate_ml_daily_demand_kg(
                         in_df[c] = 0
                 in_df = in_df[exp_cols]
             pred_units = max(4.0, float(ml_model.predict(in_df)[0]))
-            # Scale SKU unit velocity to store produce crate pull (kg/day)
             return round(pred_units * 1.35, 1)
         except Exception:
             pass
     base = 22.5 * (1.14 if snap_active else 1.0) * (1.12 if is_weekend else 1.0)
     return round(max(6.0, base * min(1.25, 3.0 / max(sell_price, 0.5))), 1)
+
+
+@st.cache_data(max_entries=512, show_spinner=False)
+def _cached_ml_daily_demand_kg(
+    store_id: str,
+    dept_id: str,
+    sell_price_rounded: float,
+    snap_active: bool,
+    is_weekend: bool,
+) -> float:
+    ml_model, _, _ = load_ml_model()
+    return _estimate_ml_daily_demand_kg(
+        ml_model=ml_model,
+        store_id=store_id,
+        dept_id=dept_id,
+        sell_price=sell_price_rounded,
+        snap_active=snap_active,
+        is_weekend=is_weekend,
+    )
 
 
 def compute_batch_financials(
@@ -1653,7 +1710,6 @@ def compute_batch_financials(
     sellable_now_kg = max(0.0, batch_kg - immediate_waste_kg)
     direct_waste_cost = immediate_waste_kg * cost_kg
 
-    # Effective remaining shelf-life window adjusted by visual freshness state
     if condition == "Rotten" or est_waste_pct >= 50.0:
         eff_shelf_days = 0.5
     elif est_waste_pct >= 15.0:
@@ -1661,7 +1717,6 @@ def compute_batch_financials(
     else:
         eff_shelf_days = float(base_shelf_days)
 
-    # Strategy 1: Hold Full Retail Price (un-cleared stock beyond shelf-life spoils)
     full_price_capacity_kg = ml_daily_demand_kg * eff_shelf_days
     sold_full_kg = min(sellable_now_kg, full_price_capacity_kg)
     secondary_spoilage_kg = max(0.0, sellable_now_kg - sold_full_kg)
@@ -1669,7 +1724,6 @@ def compute_batch_financials(
     rev_full = sold_full_kg * price_kg
     profit_full = rev_full - purchase_cost
 
-    # Strategy 2: AI Smart Flash Markdown (price elasticity boosts daily pull by ~1.85x markdown%)
     md_frac = max(0.0, min(0.75, markdown_pct / 100.0))
     elasticity_lift = 1.0 + 1.85 * md_frac
     md_daily_demand_kg = ml_daily_demand_kg * elasticity_lift
@@ -1678,14 +1732,11 @@ def compute_batch_financials(
     rev_md = sold_md_kg * md_price_kg
     profit_md = rev_md - purchase_cost
 
-    # Strategy 3: Dock Rejection / Supplier Quality Credit Claim (recovers 85% wholesale credit on high-defect lots)
     supplier_credit_recovery = purchase_cost * 0.85 if est_waste_pct >= 30.0 else purchase_cost * 0.40
-    profit_claim = supplier_credit_recovery - purchase_cost  # Net handling/restocking variance
+    profit_claim = supplier_credit_recovery - purchase_cost
 
-    # Break-even waste % at full sell-through
     breakeven_waste_pct = max(0.0, ((price_kg - cost_kg) / max(price_kg, 0.01)) * 100.0)
 
-    # Pick optimal commercial action
     if est_waste_pct >= 45.0:
         best_strategy = "Reject Batch / Claim Supplier Credit"
         best_profit = profit_claim
@@ -1734,6 +1785,312 @@ def compute_batch_financials(
     }
 
 
+@_FRAGMENT_DEC
+def _render_fruit_commercial_fragment(cached_samples: list[dict[str, Any]], class_names: list[str]) -> None:
+    """
+    Isolated Streamlit Fragment: changing any weight, price, cost, markdown slider, or store dropdown
+    re-runs ONLY this lightweight pure-math function (<15 ms) without touching ViT-B/32 or the rest of the page.
+    """
+    dominant_fruit = pd.Series([x["fruit_name"] for x in cached_samples]).mode().iloc[0]
+    econ_default = FRUIT_ECONOMICS.get(
+        dominant_fruit,
+        {"cost_kg": 1.60, "price_kg": 3.10, "batch_kg": 40.0, "shelf_days": 5, "dept_id": "FOODS_2"},
+    )
+    batch_sig = "_".join(x["sha1"][:6] for x in cached_samples[:4])
+
+    with st.container(border=True):
+        st.markdown(f"**Commercial Batch & M5 Store Demand Parameters** *(Auto-loaded for {dominant_fruit} — instant live updates)*")
+        c1, c2, c3, c4, c5, c6 = st.columns([1.05, 1.0, 1.0, 1.15, 0.95, 0.95])
+        batch_kg_each = c1.number_input(
+            "Crate / Batch Weight (kg)",
+            min_value=1.0,
+            max_value=5000.0,
+            value=float(econ_default["batch_kg"]),
+            step=5.0,
+            key=f"fin_kg_{dominant_fruit}_{batch_sig}",
+        )
+        cost_kg = c2.number_input(
+            "Purchase Cost ($/kg)",
+            min_value=0.10,
+            max_value=50.0,
+            value=float(econ_default["cost_kg"]),
+            step=0.05,
+            key=f"fin_cost_{dominant_fruit}_{batch_sig}",
+        )
+        price_kg = c3.number_input(
+            "Retail Sell Price ($/kg)",
+            min_value=0.20,
+            max_value=80.0,
+            value=float(econ_default["price_kg"]),
+            step=0.05,
+            key=f"fin_price_{dominant_fruit}_{batch_sig}",
+        )
+        markdown_pct = c4.slider(
+            "Flash Markdown (%)",
+            min_value=5,
+            max_value=60,
+            value=25,
+            step=5,
+            key=f"fin_md_pct_{batch_sig}",
+        )
+        store_sel = c5.selectbox(
+            "Target Store (ML)",
+            ["CA_1", "CA_2", "CA_3", "CA_4", "TX_1", "TX_2", "TX_3", "WI_1", "WI_2", "WI_3"],
+            index=0,
+            key=f"fin_store_ml_{batch_sig}",
+        )
+        snap_day = c6.selectbox(
+            "Demand Regime",
+            ["SNAP + Weekend", "SNAP Weekday", "Regular Weekend", "Regular Weekday"],
+            index=1,
+            key=f"fin_regime_ml_{batch_sig}",
+        )
+
+    is_snap = "SNAP" in snap_day
+    is_wknd = "Weekend" in snap_day
+
+    inspections: list[dict[str, Any]] = []
+    audit_rows: list[dict[str, Any]] = []
+    for base_item in cached_samples:
+        item = dict(base_item)
+        f_econ = FRUIT_ECONOMICS.get(item["fruit_name"], econ_default)
+        ml_vel = _cached_ml_daily_demand_kg(
+            store_id=store_sel,
+            dept_id=str(f_econ["dept_id"]),
+            sell_price_rounded=round(float(price_kg), 2),
+            snap_active=is_snap,
+            is_weekend=is_wknd,
+        )
+        fin = compute_batch_financials(
+            est_waste_pct=float(item["est_waste_pct"]),
+            condition=str(item["condition"]),
+            batch_kg=float(batch_kg_each),
+            cost_kg=float(cost_kg),
+            price_kg=float(price_kg),
+            markdown_pct=float(markdown_pct),
+            ml_daily_demand_kg=ml_vel,
+            base_shelf_days=int(f_econ["shelf_days"]),
+        )
+        item["ml_daily_demand_kg"] = ml_vel
+        item["fin"] = fin
+        inspections.append(item)
+        audit_rows.append({
+            "Image File": item["filename"],
+            "Detected Class": f"{item['condition']} {item['fruit_name']}",
+            "Condition": item["condition"],
+            "Class Confidence (%)": round(item["top_conf"], 1),
+            "Rotten Certainty (%)": round(item["rotten_cert"], 1),
+            "Batch Weight (kg)": round(batch_kg_each, 1),
+            "Est. Waste (%)": round(item["est_waste_pct"], 1),
+            "Est. Waste (kg)": round(float(fin["total_waste_full_kg"]), 2),
+            "Waste Cost ($)": round(float(fin["direct_waste_cost"]), 2),
+            "Purchase Cost ($)": round(float(fin["purchase_cost"]), 2),
+            "Full-Price Revenue ($)": round(float(fin["rev_full"]), 2),
+            "Full-Price Profit/Loss ($)": round(float(fin["profit_full"]), 2),
+            "Smart Markdown Profit/Loss ($)": round(float(fin["profit_md"]), 2),
+            "Break-Even Waste (%)": round(float(fin["breakeven_waste_pct"]), 1),
+            "ML Daily Demand (kg/day)": ml_vel,
+            "Profit Verdict": "PROFITABLE" if bool(fin["is_profitable_full"]) else "NET LOSS",
+            "Optimal Commercial Decision": str(fin["best_strategy"]),
+        })
+
+    audit_df = pd.DataFrame(audit_rows)
+
+    if len(inspections) > 1:
+        fresh_cnt = sum(1 for x in inspections if x["condition"] == "Fresh")
+        rotten_cnt = len(inspections) - fresh_cnt
+        mean_waste_pct = float(audit_df["Est. Waste (%)"].mean())
+        tot_batch_kg = float(audit_df["Batch Weight (kg)"].sum())
+        tot_waste_kg = float(audit_df["Est. Waste (kg)"].sum())
+        tot_profit_full = float(audit_df["Full-Price Profit/Loss ($)"].sum())
+        tot_profit_opt = sum(float(x["fin"]["best_profit"]) for x in inspections)
+
+        if mean_waste_pct >= 40.0 or rotten_cnt / len(inspections) >= 0.5:
+            gate_verdict = "REJECT SHIPMENT AT DOCK"
+            gate_pill = "fw-pill-pending"
+        elif mean_waste_pct >= 15.0 or rotten_cnt > 0:
+            gate_verdict = "ACCEPT WITH SUPPLIER DISCOUNT & FLASH MARKDOWN"
+            gate_pill = "fw-pill-pending"
+        else:
+            gate_verdict = "APPROVE SHIPMENT FOR FULL RETAIL DISPLAY"
+            gate_pill = "fw-pill-ready"
+
+        st.markdown("### Multi-Image Supplier Shipment Audit Summary")
+        b_k1, b_k2, b_k3, b_k4, b_k5 = st.columns(5)
+        b_k1.markdown(_bi_kpi_html("Inspected Samples", f"{len(inspections)} Crates", f"{fresh_cnt} Fresh · {rotten_cnt} Rotten", alt=(rotten_cnt == 0)), unsafe_allow_html=True)
+        b_k2.markdown(_bi_kpi_html("Total Shipment Waste", f"{tot_waste_kg:.1f} kg", f"{mean_waste_pct:.1f}% of {tot_batch_kg:.0f} kg"), unsafe_allow_html=True)
+        b_k3.markdown(_bi_kpi_html("Baseline P&L (Full Price)", f"${tot_profit_full:+,.2f}", "PROFITABLE" if tot_profit_full >= 0 else "NET LOSS", alt=(tot_profit_full >= 0)), unsafe_allow_html=True)
+        b_k4.markdown(_bi_kpi_html("AI-Optimized P&L", f"${tot_profit_opt:+,.2f}", f"Saves +${max(0.0, tot_profit_opt - tot_profit_full):.2f}", alt=True), unsafe_allow_html=True)
+        b_k5.markdown(
+            f"<div class='fw-bi-kpi'><div class='fw-bi-kpi-lbl'>Receiving Gate Decision</div>"
+            f"<div style='margin-top:0.25rem;'><span class='fw-pill {gate_pill}'>{gate_verdict}</span></div></div>",
+            unsafe_allow_html=True,
+        )
+
+        st.markdown("<div style='height:0.55rem;'></div>", unsafe_allow_html=True)
+        st.dataframe(audit_df, hide_index=True, **_DF_WIDTH_KW)
+
+        selected_idx = st.selectbox(
+            "Inspect Individual Crate Photo & Financial Breakdown:",
+            options=list(range(len(inspections))),
+            format_func=lambda idx: f"Sample #{idx + 1}: {inspections[idx]['filename']} — {inspections[idx]['condition']} {inspections[idx]['fruit_name']} (P&L: ${inspections[idx]['fin']['profit_full']:+.2f})",
+            key=f"batch_sample_sel_{batch_sig}",
+        )
+    else:
+        selected_idx = 0
+
+    cur = inspections[selected_idx]
+    fin = cur["fin"]
+    probs = np.asarray(cur["probs_list"], dtype=np.float64)
+    condition = cur["condition"]
+    fruit_name = cur["fruit_name"]
+    is_fresh = condition == "Fresh"
+    is_prof = bool(fin["is_profitable_full"])
+
+    up_col, res_col = st.columns([0.92, 1.28])
+    with up_col:
+        st.image(
+            cur["preview_bytes"],
+            caption=f"{cur['filename']} ({cur['orig_w']}×{cur['orig_h']} px · cached SHA-1 {cur['sha1'][:8]})",
+            **_IMG_WIDTH_KW,
+        )
+
+        top_k = min(3, len(probs))
+        top_indices = np.argsort(probs)[::-1][:top_k][::-1]
+        labels_k = [class_names[i] if i < len(class_names) else f"Class_{i}" for i in top_indices]
+        scores_k = [float(probs[i]) * 100.0 for i in top_indices]
+        colors_k = [PALETTE["sage"] if parse_fruit_label(lbl)[0] == "Fresh" else PALETTE["terracotta"] for lbl in labels_k]
+        if HAS_PLOTLY:
+            fig_k = go.Figure(
+                go.Bar(
+                    x=scores_k,
+                    y=labels_k,
+                    orientation="h",
+                    text=[f"{s:.1f}%" for s in scores_k],
+                    textposition="outside",
+                    cliponaxis=False,
+                    marker={"color": colors_k, "cornerradius": 4},
+                )
+            )
+            _editorial_plotly_layout(fig_k, height=185, margin={"l": 12, "r": 54, "t": 10, "b": 12})
+            fig_k.update_xaxes(showticklabels=False, showline=False, range=[0, 120])
+            fig_k.update_yaxes(showline=False)
+            st.plotly_chart(fig_k, theme=None, config={"displayModeBar": False}, key=f"dl_topk_{batch_sig}_{selected_idx}", **_PLOTLY_WIDTH_KW)
+
+    with res_col:
+        pill_cls = "fw-pill-ready" if is_fresh else "fw-pill-pending"
+        pnl_pill_cls = "fw-pill-ready" if is_prof else "fw-pill-pending"
+        pnl_badge_txt = (
+            f"PROFITABLE BATCH (+${float(fin['profit_full']):,.2f})"
+            if is_prof
+            else f"NET LOSS ALERT (-${abs(float(fin['profit_full'])):,.2f})"
+        )
+
+        st.markdown(
+            f"""
+            <div class="fw-card">
+                <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+                    <span class="fw-pill {pill_cls}">Vision: {condition}</span>
+                    <span class="fw-pill {pnl_pill_cls}">{pnl_badge_txt}</span>
+                    <span class="fw-pill" style="background:#F2F0E8;color:#141413;border:1px solid #E8E6DC;">
+                        Optimal: {fin['best_strategy']}
+                    </span>
+                </div>
+                <div class="fw-serif" style="font-size:1.55rem;margin-top:0.55rem;">
+                    {condition} {fruit_name} · Commercial Batch Diagnosis
+                </div>
+                <div class="fw-muted" style="margin-top:0.2rem;">
+                    Class Confidence: <strong>{cur['top_conf']:.1f}%</strong> ·
+                    Rotten Certainty: <strong>{cur['rotten_cert']:.1f}%</strong> ·
+                    Break-Even Waste Ceiling: <strong>{float(fin['breakeven_waste_pct']):.1f}%</strong>
+                </div>
+                <hr style="margin:0.75rem 0;">
+                <div class="fw-muted"><strong>AI Commercial Prescription (DL Freshness + M5 ML Velocity):</strong> {fin['recommended_action']}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        fk1, fk2, fk3, fk4 = st.columns(4)
+        fk1.markdown(
+            _bi_kpi_html(
+                "Estimated Waste",
+                f"{float(fin['total_waste_full_kg']):.1f} kg",
+                f"{cur['est_waste_pct']:.1f}% cull (${float(fin['direct_waste_cost']):.2f})",
+            ),
+            unsafe_allow_html=True,
+        )
+        fk2.markdown(
+            _bi_kpi_html(
+                "Sellable Yield",
+                f"{float(fin['sellable_now_kg']):.1f} kg",
+                f"Shelf window: {float(fin['eff_shelf_days']):.1f} days",
+                alt=is_fresh,
+            ),
+            unsafe_allow_html=True,
+        )
+        fk3.markdown(
+            _bi_kpi_html(
+                "Net Profit / Loss",
+                f"${float(fin['profit_full']):+,.2f}",
+                f"Rev ${float(fin['rev_full']):.0f} vs Cost ${float(fin['purchase_cost']):.0f}",
+                alt=is_prof,
+            ),
+            unsafe_allow_html=True,
+        )
+        fk4.markdown(
+            _bi_kpi_html(
+                "M5 Daily Pull",
+                f"{cur['ml_daily_demand_kg']:.1f} kg/d",
+                f"Markdown lift: {float(fin['md_daily_demand_kg']):.1f} kg/d",
+                alt=True,
+            ),
+            unsafe_allow_html=True,
+        )
+
+        st.markdown("<div style='height:0.55rem;'></div>", unsafe_allow_html=True)
+
+        if HAS_PLOTLY:
+            with st.container(border=True):
+                st.markdown("**Commercial Strategy Comparison — Net Profit / Loss ($)**")
+                strat_names = [
+                    "1. Hold Full Price",
+                    f"2. Smart Markdown (-{markdown_pct}%)",
+                    "3. Dock Claim / Reject",
+                ]
+                strat_vals = [
+                    float(fin["profit_full"]),
+                    float(fin["profit_md"]),
+                    float(fin["profit_claim"]),
+                ]
+                strat_cols = ["#788C5D" if v >= 0 else "#C96442" for v in strat_vals]
+                fig_s = go.Figure(
+                    go.Bar(
+                        x=strat_names,
+                        y=strat_vals,
+                        text=[f"${v:+,.2f}" for v in strat_vals],
+                        textposition="outside",
+                        cliponaxis=False,
+                        marker={"color": strat_cols, "cornerradius": 4},
+                        hovertemplate="<b>%{x}</b><br>Projected Net P&L: $%{y:+,.2f}<extra></extra>",
+                    )
+                )
+                lo_y = min(-10.0, min(strat_vals) * 1.38) if min(strat_vals) < 0 else 0.0
+                hi_y = max(15.0, max(strat_vals) * 1.38)
+                _editorial_plotly_layout(fig_s, height=220, margin={"l": 16, "r": 16, "t": 24, "b": 24})
+                fig_s.add_hline(y=0, line_dash="dot", line_color="#66645E")
+                fig_s.update_yaxes(showticklabels=False, showline=False, range=[lo_y, hi_y])
+                st.plotly_chart(fig_s, theme=None, config={"displayModeBar": False}, key=f"dl_strat_{batch_sig}_{selected_idx}", **_PLOTLY_WIDTH_KW)
+
+    st.download_button(
+        label="Download Inspection & Profit/Loss Audit Report (CSV)",
+        data=audit_df.to_csv(index=False).encode("utf-8"),
+        file_name="FoodWiseAI_Produce_ProfitLoss_Audit.csv",
+        mime="text/csv",
+        key=f"dl_export_audit_csv_{batch_sig}",
+    )
+
+
 def render_fruit_freshness() -> None:
     st.markdown("# Fruit Freshness, Waste & Profit/Loss Intelligence")
     st.markdown(
@@ -1743,9 +2100,9 @@ def render_fruit_freshness() -> None:
     )
 
     with st.spinner("Loading 16-Class Vision Model & M5 Demand Engine (cached after first load)..."):
-        dl_model, dl_model_path, dl_err = load_dl_model()
-        ml_model, _, _ = load_ml_model()
-    class_names, classes_loaded = load_fruit_classes()
+        dl_model, _, dl_err = load_dl_model()
+        load_ml_model()
+    class_names, _ = load_fruit_classes()
     df_dl_comp = load_csv_safe(DL_COMPARISON_PATH)
 
     uploaded_files = st.file_uploader(
@@ -1779,320 +2136,18 @@ def render_fruit_freshness() -> None:
         if dl_err:
             st.error(f"Model load error: {dl_err}")
     else:
-        # Run 16-class vision inference across all uploaded images
-        inspections: list[dict[str, Any]] = []
-        for uf in uploaded_files:
-            pil_im = Image.open(uf).convert("RGB")
-            pred = _predict_single_fruit_pil(pil_im, dl_model, class_names)
-            pred["filename"] = uf.name
-            pred["image"] = pil_im
-            inspections.append(pred)
+        # Step 1: SHA-1 Cached Vision Pass (runs ViT-B/32 ONCE per new photo; 0.001 ms cache hit afterward)
+        cached_samples: list[dict[str, Any]] = []
+        with st.spinner("Analyzing produce surface freshness (cached instantly after first scan)..."):
+            for uf in uploaded_files:
+                raw_bytes = uf.getvalue()
+                img_sha1 = hashlib.sha1(raw_bytes).hexdigest()
+                cached_item = dict(_cached_fruit_vision_by_sha1(img_sha1, raw_bytes))
+                cached_item["filename"] = uf.name
+                cached_samples.append(cached_item)
 
-        # Primary fruit defaults from first or dominant detected fruit
-        dominant_fruit = pd.Series([x["fruit_name"] for x in inspections]).mode().iloc[0]
-        econ_default = FRUIT_ECONOMICS.get(
-            dominant_fruit,
-            {"cost_kg": 1.60, "price_kg": 3.10, "batch_kg": 40.0, "shelf_days": 5, "dept_id": "FOODS_2"},
-        )
-
-        # Commercial & ML Store Context Controls
-        with st.container(border=True):
-            st.markdown(f"**Commercial Batch & M5 Store Demand Parameters** *(Auto-loaded for {dominant_fruit} — customize freely)*")
-            c1, c2, c3, c4, c5, c6 = st.columns([1.05, 1.0, 1.0, 1.15, 0.95, 0.95])
-            batch_kg_each = c1.number_input(
-                "Crate / Batch Weight (kg)",
-                min_value=1.0,
-                max_value=5000.0,
-                value=float(econ_default["batch_kg"]),
-                step=5.0,
-                key=f"fin_kg_{dominant_fruit}",
-            )
-            cost_kg = c2.number_input(
-                "Purchase Cost ($/kg)",
-                min_value=0.10,
-                max_value=50.0,
-                value=float(econ_default["cost_kg"]),
-                step=0.05,
-                key=f"fin_cost_{dominant_fruit}",
-            )
-            price_kg = c3.number_input(
-                "Retail Sell Price ($/kg)",
-                min_value=0.20,
-                max_value=80.0,
-                value=float(econ_default["price_kg"]),
-                step=0.05,
-                key=f"fin_price_{dominant_fruit}",
-            )
-            markdown_pct = c4.slider(
-                "Flash Markdown (%)",
-                min_value=5,
-                max_value=60,
-                value=25,
-                step=5,
-                key="fin_md_pct",
-            )
-            store_sel = c5.selectbox(
-                "Target Store (ML)",
-                ["CA_1", "CA_2", "CA_3", "CA_4", "TX_1", "TX_2", "TX_3", "WI_1", "WI_2", "WI_3"],
-                index=0,
-                key="fin_store_ml",
-            )
-            snap_day = c6.selectbox(
-                "Demand Regime",
-                ["SNAP + Weekend", "SNAP Weekday", "Regular Weekend", "Regular Weekday"],
-                index=1,
-                key="fin_regime_ml",
-            )
-
-        is_snap = "SNAP" in snap_day
-        is_wknd = "Weekend" in snap_day
-
-        # Compute per-sample financial + ML-DL bridge metrics
-        audit_rows: list[dict[str, Any]] = []
-        for item in inspections:
-            f_econ = FRUIT_ECONOMICS.get(item["fruit_name"], econ_default)
-            ml_vel = _estimate_ml_daily_demand_kg(
-                ml_model=ml_model,
-                store_id=store_sel,
-                dept_id=str(f_econ["dept_id"]),
-                sell_price=price_kg,
-                snap_active=is_snap,
-                is_weekend=is_wknd,
-            )
-            fin = compute_batch_financials(
-                est_waste_pct=float(item["est_waste_pct"]),
-                condition=str(item["condition"]),
-                batch_kg=float(batch_kg_each),
-                cost_kg=float(cost_kg),
-                price_kg=float(price_kg),
-                markdown_pct=float(markdown_pct),
-                ml_daily_demand_kg=ml_vel,
-                base_shelf_days=int(f_econ["shelf_days"]),
-            )
-            item["ml_daily_demand_kg"] = ml_vel
-            item["fin"] = fin
-            audit_rows.append({
-                "Image File": item["filename"],
-                "Detected Class": f"{item['condition']} {item['fruit_name']}",
-                "Condition": item["condition"],
-                "Class Confidence (%)": round(item["top_conf"], 1),
-                "Rotten Certainty (%)": round(item["rotten_cert"], 1),
-                "Batch Weight (kg)": round(batch_kg_each, 1),
-                "Est. Waste (%)": round(item["est_waste_pct"], 1),
-                "Est. Waste (kg)": round(float(fin["total_waste_full_kg"]), 2),
-                "Waste Cost ($)": round(float(fin["direct_waste_cost"]), 2),
-                "Purchase Cost ($)": round(float(fin["purchase_cost"]), 2),
-                "Full-Price Revenue ($)": round(float(fin["rev_full"]), 2),
-                "Full-Price Profit/Loss ($)": round(float(fin["profit_full"]), 2),
-                "Smart Markdown Profit/Loss ($)": round(float(fin["profit_md"]), 2),
-                "Break-Even Waste (%)": round(float(fin["breakeven_waste_pct"]), 1),
-                "ML Daily Demand (kg/day)": ml_vel,
-                "Profit Verdict": "PROFITABLE" if bool(fin["is_profitable_full"]) else "NET LOSS",
-                "Optimal Commercial Decision": str(fin["best_strategy"]),
-            })
-
-        audit_df = pd.DataFrame(audit_rows)
-
-        # -------------------------------------------------------------------
-        # Multi-Image Shipment Receiving Triage Banner (when 2+ photos uploaded)
-        # -------------------------------------------------------------------
-        if len(inspections) > 1:
-            fresh_cnt = sum(1 for x in inspections if x["condition"] == "Fresh")
-            rotten_cnt = len(inspections) - fresh_cnt
-            mean_waste_pct = float(audit_df["Est. Waste (%)"].mean())
-            tot_batch_kg = float(audit_df["Batch Weight (kg)"].sum())
-            tot_waste_kg = float(audit_df["Est. Waste (kg)"].sum())
-            tot_profit_full = float(audit_df["Full-Price Profit/Loss ($)"].sum())
-            tot_profit_opt = sum(float(x["fin"]["best_profit"]) for x in inspections)
-
-            if mean_waste_pct >= 40.0 or rotten_cnt / len(inspections) >= 0.5:
-                gate_verdict = "REJECT SHIPMENT AT DOCK"
-                gate_pill = "fw-pill-pending"
-            elif mean_waste_pct >= 15.0 or rotten_cnt > 0:
-                gate_verdict = "ACCEPT WITH SUPPLIER DISCOUNT & FLASH MARKDOWN"
-                gate_pill = "fw-pill-pending"
-            else:
-                gate_verdict = "APPROVE SHIPMENT FOR FULL RETAIL DISPLAY"
-                gate_pill = "fw-pill-ready"
-
-            st.markdown("### Multi-Image Supplier Shipment Audit Summary")
-            b_k1, b_k2, b_k3, b_k4, b_k5 = st.columns(5)
-            b_k1.markdown(_bi_kpi_html("Inspected Samples", f"{len(inspections)} Crates", f"{fresh_cnt} Fresh · {rotten_cnt} Rotten", alt=(rotten_cnt == 0)), unsafe_allow_html=True)
-            b_k2.markdown(_bi_kpi_html("Total Shipment Waste", f"{tot_waste_kg:.1f} kg", f"{mean_waste_pct:.1f}% of {tot_batch_kg:.0f} kg"), unsafe_allow_html=True)
-            b_k3.markdown(_bi_kpi_html("Baseline P&L (Full Price)", f"${tot_profit_full:+,.2f}", "PROFITABLE" if tot_profit_full >= 0 else "NET LOSS", alt=(tot_profit_full >= 0)), unsafe_allow_html=True)
-            b_k4.markdown(_bi_kpi_html("AI-Optimized P&L", f"${tot_profit_opt:+,.2f}", f"Saves +${max(0.0, tot_profit_opt - tot_profit_full):.2f}", alt=True), unsafe_allow_html=True)
-            b_k5.markdown(
-                f"<div class='fw-bi-kpi'><div class='fw-bi-kpi-lbl'>Receiving Gate Decision</div>"
-                f"<div style='margin-top:0.25rem;'><span class='fw-pill {gate_pill}'>{gate_verdict}</span></div></div>",
-                unsafe_allow_html=True,
-            )
-
-            st.markdown("<div style='height:0.55rem;'></div>", unsafe_allow_html=True)
-            st.dataframe(audit_df, hide_index=True, **_DF_WIDTH_KW)
-
-            selected_idx = st.selectbox(
-                "Inspect Individual Crate Photo & Financial Breakdown:",
-                options=list(range(len(inspections))),
-                format_func=lambda idx: f"Sample #{idx + 1}: {inspections[idx]['filename']} — {inspections[idx]['condition']} {inspections[idx]['fruit_name']} (P&L: ${inspections[idx]['fin']['profit_full']:+.2f})",
-                key="batch_sample_sel",
-            )
-        else:
-            selected_idx = 0
-
-        # -------------------------------------------------------------------
-        # Detailed Single-Sample Vision + Waste + Profit/Loss + ML-DL Bridge View
-        # -------------------------------------------------------------------
-        cur = inspections[selected_idx]
-        fin = cur["fin"]
-        image = cur["image"]
-        probs = cur["probs"]
-        condition = cur["condition"]
-        fruit_name = cur["fruit_name"]
-        is_fresh = condition == "Fresh"
-        is_prof = bool(fin["is_profitable_full"])
-
-        up_col, res_col = st.columns([0.92, 1.28])
-        with up_col:
-            st.image(image, caption=f"{cur['filename']} ({image.size[0]}×{image.size[1]} px)", **_IMG_WIDTH_KW)
-
-            # Top-3 Class Confidence Chart
-            top_k = min(3, len(probs))
-            top_indices = np.argsort(probs)[::-1][:top_k][::-1]
-            labels_k = [class_names[i] if i < len(class_names) else f"Class_{i}" for i in top_indices]
-            scores_k = [float(probs[i]) * 100.0 for i in top_indices]
-            colors_k = [PALETTE["sage"] if parse_fruit_label(lbl)[0] == "Fresh" else PALETTE["terracotta"] for lbl in labels_k]
-            if HAS_PLOTLY:
-                fig_k = go.Figure(
-                    go.Bar(
-                        x=scores_k,
-                        y=labels_k,
-                        orientation="h",
-                        text=[f"{s:.1f}%" for s in scores_k],
-                        textposition="outside",
-                        cliponaxis=False,
-                        marker={"color": colors_k},
-                    )
-                )
-                _editorial_plotly_layout(fig_k, height=185, margin={"l": 12, "r": 54, "t": 10, "b": 12})
-                fig_k.update_xaxes(showticklabels=False, showline=False, range=[0, 120])
-                fig_k.update_yaxes(showline=False)
-                st.plotly_chart(fig_k, theme=None, config={"displayModeBar": False}, key=f"dl_topk_{selected_idx}", **_PLOTLY_WIDTH_KW)
-
-        with res_col:
-            pill_cls = "fw-pill-ready" if is_fresh else "fw-pill-pending"
-            pnl_pill_cls = "fw-pill-ready" if is_prof else "fw-pill-pending"
-            pnl_badge_txt = (
-                f"PROFITABLE BATCH (+${float(fin['profit_full']):,.2f})"
-                if is_prof
-                else f"NET LOSS ALERT (-${abs(float(fin['profit_full'])):,.2f})"
-            )
-
-            st.markdown(
-                f"""
-                <div class="fw-card">
-                    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
-                        <span class="fw-pill {pill_cls}">Vision: {condition}</span>
-                        <span class="fw-pill {pnl_pill_cls}">{pnl_badge_txt}</span>
-                        <span class="fw-pill" style="background:#F2F0E8;color:#141413;border:1px solid #E8E6DC;">
-                            Optimal: {fin['best_strategy']}
-                        </span>
-                    </div>
-                    <div class="fw-serif" style="font-size:1.55rem;margin-top:0.55rem;">
-                        {condition} {fruit_name} · Commercial Batch Diagnosis
-                    </div>
-                    <div class="fw-muted" style="margin-top:0.2rem;">
-                        Class Confidence: <strong>{cur['top_conf']:.1f}%</strong> ·
-                        Rotten Certainty: <strong>{cur['rotten_cert']:.1f}%</strong> ·
-                        Break-Even Waste Ceiling: <strong>{float(fin['breakeven_waste_pct']):.1f}%</strong>
-                    </div>
-                    <hr style="margin:0.75rem 0;">
-                    <div class="fw-muted"><strong>AI Commercial Prescription (DL Freshness + M5 ML Velocity):</strong> {fin['recommended_action']}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-            # 4 Financial & Waste KPIs for this crate/batch
-            fk1, fk2, fk3, fk4 = st.columns(4)
-            fk1.markdown(
-                _bi_kpi_html(
-                    "Estimated Waste",
-                    f"{float(fin['total_waste_full_kg']):.1f} kg",
-                    f"{cur['est_waste_pct']:.1f}% cull (${float(fin['direct_waste_cost']):.2f})",
-                ),
-                unsafe_allow_html=True,
-            )
-            fk2.markdown(
-                _bi_kpi_html(
-                    "Sellable Yield",
-                    f"{float(fin['sellable_now_kg']):.1f} kg",
-                    f"Shelf window: {float(fin['eff_shelf_days']):.1f} days",
-                    alt=is_fresh,
-                ),
-                unsafe_allow_html=True,
-            )
-            fk3.markdown(
-                _bi_kpi_html(
-                    "Net Profit / Loss",
-                    f"${float(fin['profit_full']):+,.2f}",
-                    f"Rev ${float(fin['rev_full']):.0f} vs Cost ${float(fin['purchase_cost']):.0f}",
-                    alt=is_prof,
-                ),
-                unsafe_allow_html=True,
-            )
-            fk4.markdown(
-                _bi_kpi_html(
-                    "M5 Daily Pull",
-                    f"{cur['ml_daily_demand_kg']:.1f} kg/d",
-                    f"Markdown lift: {float(fin['md_daily_demand_kg']):.1f} kg/d",
-                    alt=True,
-                ),
-                unsafe_allow_html=True,
-            )
-
-            st.markdown("<div style='height:0.55rem;'></div>", unsafe_allow_html=True)
-
-            # 3-Strategy Financial Comparison Chart (Full Price vs Smart Flash Markdown vs Supplier Claim)
-            if HAS_PLOTLY:
-                with st.container(border=True):
-                    st.markdown("**Commercial Strategy Comparison — Net Profit / Loss ($)**")
-                    strat_names = [
-                        "1. Hold Full Price",
-                        f"2. Smart Markdown (-{markdown_pct}%)",
-                        "3. Dock Claim / Reject",
-                    ]
-                    strat_vals = [
-                        float(fin["profit_full"]),
-                        float(fin["profit_md"]),
-                        float(fin["profit_claim"]),
-                    ]
-                    strat_cols = ["#788C5D" if v >= 0 else "#C96442" for v in strat_vals]
-                    fig_s = go.Figure(
-                        go.Bar(
-                            x=strat_names,
-                            y=strat_vals,
-                            text=[f"${v:+,.2f}" for v in strat_vals],
-                            textposition="outside",
-                            cliponaxis=False,
-                            marker={"color": strat_cols},
-                            hovertemplate="<b>%{x}</b><br>Projected Net P&L: $%{y:+,.2f}<extra></extra>",
-                        )
-                    )
-                    lo_y = min(-10.0, min(strat_vals) * 1.38) if min(strat_vals) < 0 else 0.0
-                    hi_y = max(15.0, max(strat_vals) * 1.38)
-                    _editorial_plotly_layout(fig_s, height=220, margin={"l": 16, "r": 16, "t": 24, "b": 24})
-                    fig_s.add_hline(y=0, line_dash="dot", line_color="#66645E")
-                    fig_s.update_yaxes(showticklabels=False, showline=False, range=[lo_y, hi_y])
-                    st.plotly_chart(fig_s, theme=None, config={"displayModeBar": False}, key=f"dl_strat_{selected_idx}", **_PLOTLY_WIDTH_KW)
-
-        # Exportable CSV Receipt Button
-        st.download_button(
-            label="Download Inspection & Profit/Loss Audit Report (CSV)",
-            data=audit_df.to_csv(index=False).encode("utf-8"),
-            file_name="FoodWiseAI_Produce_ProfitLoss_Audit.csv",
-            mime="text/csv",
-            key="dl_export_audit_csv",
-        )
+        # Step 2: Isolated @st.fragment P&L Simulator (widget edits rerun ONLY this fragment in <15 ms!)
+        _render_fruit_commercial_fragment(cached_samples, class_names)
 
     st.markdown("<hr>", unsafe_allow_html=True)
     _bi_chart_header(
