@@ -88,13 +88,19 @@ _PLOTLY_SELECT_KW = (
 )
 
 # Realistic retail produce unit economics ($/kg, default crate kg, fresh shelf-life days, M5 dept mapping)
+DEPT_DISPLAY_NAMES: dict[str, str] = {
+    "FOODS_1": "Bakery & Prepared",
+    "FOODS_2": "Fruits & Produce",
+    "FOODS_3": "Grocery & Dairy",
+}
+
 FRUIT_ECONOMICS: dict[str, dict[str, Any]] = {
-    "Apple": {"cost_kg": 1.45, "price_kg": 2.85, "batch_kg": 50.0, "shelf_days": 7, "dept_id": "FOODS_3"},
-    "Banana": {"cost_kg": 0.78, "price_kg": 1.55, "batch_kg": 45.0, "shelf_days": 4, "dept_id": "FOODS_3"},
+    "Apple": {"cost_kg": 1.45, "price_kg": 2.85, "batch_kg": 50.0, "shelf_days": 7, "dept_id": "FOODS_2"},
+    "Banana": {"cost_kg": 0.78, "price_kg": 1.55, "batch_kg": 45.0, "shelf_days": 4, "dept_id": "FOODS_2"},
     "Grape": {"cost_kg": 2.15, "price_kg": 4.10, "batch_kg": 35.0, "shelf_days": 4, "dept_id": "FOODS_2"},
     "Guava": {"cost_kg": 1.90, "price_kg": 3.65, "batch_kg": 30.0, "shelf_days": 4, "dept_id": "FOODS_2"},
     "Jujube": {"cost_kg": 2.40, "price_kg": 4.50, "batch_kg": 25.0, "shelf_days": 6, "dept_id": "FOODS_2"},
-    "Orange": {"cost_kg": 1.15, "price_kg": 2.35, "batch_kg": 55.0, "shelf_days": 8, "dept_id": "FOODS_3"},
+    "Orange": {"cost_kg": 1.15, "price_kg": 2.35, "batch_kg": 55.0, "shelf_days": 8, "dept_id": "FOODS_2"},
     "Pomegranate": {"cost_kg": 2.30, "price_kg": 4.40, "batch_kg": 35.0, "shelf_days": 7, "dept_id": "FOODS_2"},
     "Strawberry": {"cost_kg": 2.75, "price_kg": 5.25, "batch_kg": 25.0, "shelf_days": 2, "dept_id": "FOODS_2"},
 }
@@ -921,12 +927,19 @@ def render_bi_insights() -> None:
             ["All", "CA", "TX", "WI"],
             key="bi_state",
         )
+    dept_slicer_map = {
+        "All": "All",
+        "Bakery": "FOODS_1",
+        "Produce": "FOODS_2",
+        "Grocery": "FOODS_3",
+    }
     with s3:
-        dept_sel = _slicer_control(
+        dept_ui_sel = _slicer_control(
             "Foods Department",
-            ["All", "FOODS_1", "FOODS_2", "FOODS_3"],
+            ["All", "Bakery", "Produce", "Grocery"],
             key="bi_dept",
         )
+        dept_sel = dept_slicer_map.get(dept_ui_sel, "All")
     with s4:
         snap_sel = _slicer_control(
             "SNAP Schedule",
@@ -935,7 +948,7 @@ def render_bi_insights() -> None:
         )
 
     active_cfs = [
-        f"Dept: {st.session_state['bi_cf_dept']}" if st.session_state["bi_cf_dept"] else "",
+        f"Dept: {DEPT_DISPLAY_NAMES.get(st.session_state['bi_cf_dept'], st.session_state['bi_cf_dept'])}" if st.session_state["bi_cf_dept"] else "",
         f"Month: {st.session_state['bi_cf_month']}" if st.session_state["bi_cf_month"] else "",
         f"Store: {st.session_state['bi_cf_store']}" if st.session_state["bi_cf_store"] else "",
         f"Day: {st.session_state['bi_cf_weekday']}" if st.session_state["bi_cf_weekday"] else "",
@@ -1000,9 +1013,9 @@ def render_bi_insights() -> None:
     st.markdown("<div style='height:0.75rem;'></div>", unsafe_allow_html=True)
 
     dept_labels_map = {
-        "FOODS_3": "Grocery · FOODS_3  ",
-        "FOODS_2": "Produce · FOODS_2  ",
-        "FOODS_1": "Bakery · FOODS_1  ",
+        "FOODS_3": "Grocery & Dairy  ",
+        "FOODS_2": "Fruits & Produce  ",
+        "FOODS_1": "Bakery & Prepared  ",
     }
     p_cfg = {"displayModeBar": False}
 
@@ -1355,15 +1368,10 @@ def render_demand_forecast() -> None:
             "WI": ["WI_1", "WI_2", "WI_3"],
         }
         store_id = r1c2.selectbox("Store Branch", store_map[state_id])
-        dept_labels = {
-            "FOODS_3": "Grocery Staples (FOODS_3)",
-            "FOODS_2": "Fresh & Produce (FOODS_2)",
-            "FOODS_1": "Bakery & Prepared (FOODS_1)",
-        }
         dept_id = r1c3.selectbox(
-            "Grocery Department",
-            ["FOODS_3", "FOODS_2", "FOODS_1"],
-            format_func=lambda d: dept_labels.get(d, d),
+            "Foods Department",
+            ["FOODS_2", "FOODS_3", "FOODS_1"],
+            format_func=lambda d: DEPT_DISPLAY_NAMES.get(d, d),
         )
         sell_price = r1c4.number_input("Unit Retail Price ($)", min_value=0.25, max_value=50.0, value=2.98, step=0.10)
 
@@ -1462,7 +1470,7 @@ def render_demand_forecast() -> None:
             kpi_card(
                 "Replenishment Cycle",
                 "High-Lift Window" if (snap_active or is_weekend) else "Standard Cycle",
-                f"{store_id} · {dept_id}",
+                f"{store_id} · {DEPT_DISPLAY_NAMES.get(dept_id, dept_id)}",
             ),
             unsafe_allow_html=True,
         )
@@ -1507,7 +1515,9 @@ def render_demand_forecast() -> None:
                 "snap": "SNAP Benefit Window  ",
                 "store_id_CA_1": "Store CA_1 Baseline  ",
                 "store_id_WI_2": "Store WI_2 Baseline  ",
-                "dept_id_FOODS_1": "Bakery Dept (FOODS_1)  ",
+                "dept_id_FOODS_1": "Bakery & Prepared Dept  ",
+                "dept_id_FOODS_2": "Fruits & Produce Dept  ",
+                "dept_id_FOODS_3": "Grocery & Dairy Dept  ",
                 "has_event": "Calendar Event  ",
             }
             top_df["label"] = top_df[f_col].astype(str).map(lambda k: nice_names.get(k, f"{k}  "))
