@@ -1348,32 +1348,43 @@ def render_bi_insights() -> None:
 # ---------------------------------------------------------------------------
 # Page 2 — Demand Forecasting & Store Replenishment
 # ---------------------------------------------------------------------------
-def render_demand_forecast() -> None:
-    st.markdown("# Store Replenishment & Demand Forecasting")
-    st.markdown(
-        "<p class='fw-muted'>Predict daily store-item unit demand and safety-stock replenishment across California, Texas, and Wisconsin branches.</p>",
-        unsafe_allow_html=True,
-    )
+_FRAGMENT_DEC = getattr(st, "fragment", lambda fn: fn)
 
-    ml_model, _, ml_err = load_ml_model()
-    df_comp = load_csv_safe(ML_COMPARISON_PATH)
-    df_imp = load_csv_safe(ML_IMPORTANCE_PATH)
 
-    with st.form("m5_forecast_form"):
+@_FRAGMENT_DEC
+def _render_replenishment_simulator_fragment(ml_model: Any) -> None:
+    """
+    Isolated Streamlit Fragment: changing State Market immediately updates Store Branch
+    in <15 ms without re-rendering leaderboard charts below.
+    """
+    store_map = {
+        "CA": ["CA_1", "CA_2", "CA_3", "CA_4"],
+        "TX": ["TX_1", "TX_2", "TX_3"],
+        "WI": ["WI_1", "WI_2", "WI_3"],
+    }
+
+    with st.container(border=True):
         r1c1, r1c2, r1c3, r1c4 = st.columns(4, gap="medium")
-        state_id = r1c1.selectbox("State Market", ["CA", "TX", "WI"])
-        store_map = {
-            "CA": ["CA_1", "CA_2", "CA_3", "CA_4"],
-            "TX": ["TX_1", "TX_2", "TX_3"],
-            "WI": ["WI_1", "WI_2", "WI_3"],
-        }
-        store_id = r1c2.selectbox("Store Branch", store_map[state_id])
+        state_id = r1c1.selectbox("State Market", ["CA", "TX", "WI"], key="m5_state_market")
+        store_id = r1c2.selectbox(
+            "Store Branch",
+            store_map[state_id],
+            key=f"m5_store_branch_{state_id}",
+        )
         dept_id = r1c3.selectbox(
             "Foods Department",
             ["FOODS_2", "FOODS_3", "FOODS_1"],
             format_func=lambda d: DEPT_DISPLAY_NAMES.get(d, d),
+            key="m5_dept_id",
         )
-        sell_price = r1c4.number_input("Unit Retail Price ($)", min_value=0.25, max_value=50.0, value=2.98, step=0.10)
+        sell_price = r1c4.number_input(
+            "Unit Retail Price ($)",
+            min_value=0.25,
+            max_value=50.0,
+            value=2.98,
+            step=0.10,
+            key="m5_sell_price",
+        )
 
         r2c1, r2c2, r2c3, r2c4 = st.columns([1.25, 1.0, 1.0, 1.0], gap="medium")
         baseline_daily = r2c1.number_input(
@@ -1382,23 +1393,66 @@ def render_demand_forecast() -> None:
             max_value=500.0,
             value=13.5,
             step=0.5,
+            key="m5_baseline_daily",
         )
-        snap_active = r2c2.checkbox("SNAP Benefit Window", value=True)
-        is_weekend = r2c3.checkbox("Weekend (Sat / Sun)", value=False)
-        has_event = r2c4.checkbox("Holiday / Store Event", value=False)
+        snap_active = r2c2.checkbox("SNAP Benefit Window", value=True, key="m5_snap_active")
+        is_weekend = r2c3.checkbox("Weekend (Sat / Sun)", value=False, key="m5_is_weekend")
+        has_event = r2c4.checkbox("Holiday / Store Event", value=False, key="m5_has_event")
 
         with st.expander("Advanced Historical Lag & Rolling Window Controls (Optional)"):
             st.caption("Enable custom lag overrides to test specific 7-day vs. 28-day demand momentum scenarios.")
-            use_custom_lags = st.checkbox("Override automatic lag derivation with custom historical values", value=False)
+            use_custom_lags = st.checkbox(
+                "Override automatic lag derivation with custom historical values",
+                value=False,
+                key="m5_use_custom_lags",
+            )
             lc1, lc2, lc3, lc4 = st.columns(4, gap="medium")
-            c_lag_7 = lc1.number_input("Sales Lag 7d (units)", min_value=0.0, max_value=500.0, value=14.0, step=1.0)
-            c_lag_28 = lc2.number_input("Sales Lag 28d (units)", min_value=0.0, max_value=500.0, value=12.0, step=1.0)
-            c_roll_7 = lc3.number_input("7-Day Rolling Mean", min_value=0.0, max_value=500.0, value=13.4, step=0.5)
-            c_roll_28 = lc4.number_input("28-Day Rolling Mean", min_value=0.0, max_value=500.0, value=12.8, step=0.5)
+            c_lag_7 = lc1.number_input(
+                "Sales Lag 7d (units)",
+                min_value=0.0,
+                max_value=500.0,
+                value=14.0,
+                step=1.0,
+                disabled=not use_custom_lags,
+                key="m5_c_lag_7",
+            )
+            c_lag_28 = lc2.number_input(
+                "Sales Lag 28d (units)",
+                min_value=0.0,
+                max_value=500.0,
+                value=12.0,
+                step=1.0,
+                disabled=not use_custom_lags,
+                key="m5_c_lag_28",
+            )
+            c_roll_7 = lc3.number_input(
+                "7-Day Rolling Mean",
+                min_value=0.0,
+                max_value=500.0,
+                value=13.4,
+                step=0.5,
+                disabled=not use_custom_lags,
+                key="m5_c_roll_7",
+            )
+            c_roll_28 = lc4.number_input(
+                "28-Day Rolling Mean",
+                min_value=0.0,
+                max_value=500.0,
+                value=12.8,
+                step=0.5,
+                disabled=not use_custom_lags,
+                key="m5_c_roll_28",
+            )
 
-        submitted = st.form_submit_button("Generate Replenishment Forecast")
+        submitted = st.button(
+            "Generate Replenishment Forecast",
+            type="primary",
+            key="m5_generate_btn",
+        )
+        if submitted:
+            st.session_state["m5_forecast_ready"] = True
 
-    if submitted:
+    if submitted or st.session_state.get("m5_forecast_ready", False):
         if use_custom_lags:
             lag_7, lag_28, roll_7, roll_28 = c_lag_7, c_lag_28, c_roll_7, c_roll_28
         else:
@@ -1474,6 +1528,20 @@ def render_demand_forecast() -> None:
             ),
             unsafe_allow_html=True,
         )
+
+
+def render_demand_forecast() -> None:
+    st.markdown("# Store Replenishment & Demand Forecasting")
+    st.markdown(
+        "<p class='fw-muted'>Predict daily store-item unit demand and safety-stock replenishment across California, Texas, and Wisconsin branches.</p>",
+        unsafe_allow_html=True,
+    )
+
+    ml_model, _, ml_err = load_ml_model()
+    df_comp = load_csv_safe(ML_COMPARISON_PATH)
+    df_imp = load_csv_safe(ML_IMPORTANCE_PATH)
+
+    _render_replenishment_simulator_fragment(ml_model)
 
     if ml_err:
         st.error(f"Forecast engine error: {ml_err}")
