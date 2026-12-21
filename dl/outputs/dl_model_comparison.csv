@@ -1,5 +1,5 @@
 model,params,accuracy,precision,recall,f1
-ViT-B/32 Hybrid Transfer (224x224 + Multi-Crop TTA),87456000,0.9875,0.9877,0.9875,0.9875
-MobileNetV2 (Transfer Learning 96x96),2278480,0.9646,0.9668,0.9646,0.9645
-Custom 3-Block CNN (From Scratch),103440,0.8979,0.9003,0.8979,0.8952
+CLIP ViT-B/32 + Logistic Regression,87464208,0.9854,0.9856,0.9854,0.9854
+MobileNetV2 (Transfer Learning),2278480,0.9646,0.9668,0.9646,0.9645
+Custom 3-Block CNN,103440,0.8979,0.9003,0.8979,0.8952
 Baseline ANN (MLP),7113104,0.0646,0.0664,0.0646,0.0114
