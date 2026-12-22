@@ -1,5 +1,5 @@
-# ML Outputs (`ml/outputs/`)
+# ML Evaluation Outputs (`ml/outputs/`)
 
-Upload lightweight evaluation CSVs consumed automatically by `app/streamlit_app.py`:
-- `ml_model_comparison.csv` — Regressor comparison metrics (`model`, `RMSE`, `MAE`, `R2`).
-- `feature_importance.csv` *(optional)* — Top feature importances (`feature`, `importance`).
+Evaluation artifacts consumed by `app/streamlit_app.py` and Power BI:
+- `ml_model_comparison.csv` — 5-model holdout benchmark (`model`, `CV_RMSE`, `RMSE`, `MAE`, `R2`).
+- `feature_importance.csv` — Relative feature importances from the champion `LightGBM` regressor.

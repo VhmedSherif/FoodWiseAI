@@ -1,7 +1,6 @@
-# DL Outputs (`dl/outputs/`)
+# DL Evaluation Outputs (`dl/outputs/`)
 
-Upload the lightweight evaluation outputs that power the Streamlit app:
-
-- `dl_model_comparison.csv` - Comparison table for `ANN` and `CNN` (`model`, `accuracy`, `precision`, `recall`, `f1`).
-- `class_names.json` - Class index mapping (`0..15`) matching the trained model output layer.
-- `per_class_metrics.csv` *(optional)* - Per-class performance metrics for all 16 fruit classes.
+Evaluation artifacts consumed by `app/streamlit_app.py` and Power BI:
+- `dl_model_comparison.csv` — 4-architecture holdout metrics (`model`, `params`, `accuracy`, `precision`, `recall`, `f1`).
+- `per_class_metrics.csv` — Precision, recall, F1-score, and test support (`30` images/class) across all `16` classes.
+- `class_names.json` — Ordered `0..15` class index mapping.

@@ -1,33 +1,9 @@
-# Layer 1A — M5 Walmart Demand EDA (`eda/m5/`)
+# Layer 1A — Walmart M5 Exploratory Data Analysis (`eda/m5/`)
 
-Dedicated directory for **Exploratory Data Analysis** on the **M5 Forecasting — Accuracy (Walmart)** dataset.
+Executed exploratory analysis and aggregated retail BI tables for the **Walmart M5 Forecasting — Accuracy (`FOODS`)** catalog.
 
-## Expected Deliverables
-- `M5_EDA.ipynb` — Executed Jupyter notebook with visible outputs and charts.
-- Lightweight summary CSVs (e.g., `M5_data_dictionary.csv`, state/category/SNAP summaries).
-
-## Do Not Upload
-- Raw M5 CSV files (`sales_train_validation.csv`, `sales_train_evaluation.csv`, `sell_prices.csv`, `calendar.csv`).
-- Heavy intermediate tables (`M5_prepared.csv`, `M5_prepared.parquet`) or `.zip` archives.
-
-## How to Upload Your Files (`eda/m5/` Only)
-
-### Option 1 — Using Git CLI (Terminal / VS Code)
-```bash
-# 1. Clone the repository (copy the HTTPS URL from the green "<> Code" button, or use GitHub CLI)
-gh repo clone VhmedSherif/FoodWiseAI
-cd FoodWiseAI
-
-# 2. Sync latest changes
-git pull origin main
-
-# 3. Place M5_EDA.ipynb and small summary CSVs inside eda/m5/, then stage ONLY eda/m5/
-git add eda/m5/
-git status
-git commit -m "Add M5 EDA notebook and summary CSVs"
-git push origin main
-```
-
-### Option 2 — Using GitHub Web UI
-1. Sign in to your GitHub Collaborator account and open the `eda/m5` folder.
-2. Click **Add file -> Upload files**, drag `M5_EDA.ipynb` and your summary CSVs, write a short commit message, and click **Commit changes** on `main`.
+## Contents
+- `M5_EDA.ipynb` — Executed EDA notebook auditing raw M5 tables, anti-leakage lag preparation (`80,673` clean modeling rows), category share (`68.62%` `FOODS`), seasonality, store distribution, `SNAP` demand lift, and `IQR` price distributions.
+- `m5_bi_insights_cube.csv` — Trailing-year aggregated BI cube (`5,697` slices across `14,370` `FOODS` SKUs, `10` stores, `FOODS_1..3`, calendar regimes, `zero_sku_days`, and modeled overstock exposure) powering Tab 1 of `app/streamlit_app.py` and Power BI.
+- `M5_data_dictionary.csv` — Schema and example values for the 28 clean modeling columns.
+- `m5_dept_summary.csv`, `m5_state_snap_summary.csv`, `m5_store_summary.csv` — Department, state `SNAP`, and store-level benchmark summaries.

@@ -1,7 +1,3 @@
-# DL Notebooks (`dl/notebooks/`)
+# DL Training & Vision Benchmark Notebook (`dl/notebooks/`)
 
-Upload your Deep Learning training and evaluation notebook (comparing ANN and CNN models) here:
-
-- `Fruits_DL.ipynb` (with cleared or lightweight outputs to stay within GitHub limits).
-
-Do not upload raw fruit image folders or `.zip` archives.
+- `Fruits_DL.ipynb` — Executed 4-architecture 16-class fruit freshness training, learning-curve diagnostics, and unseen holdout confusion-matrix evaluation.

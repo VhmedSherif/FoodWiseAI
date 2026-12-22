@@ -860,9 +860,9 @@ def render_sidebar() -> str:
             """
             <div class="fw-muted" style="font-size: 0.8rem; line-height: 1.55;">
                 <div style="font-weight: 600; color: #141413; margin-bottom: 0.25rem;">Active Coverage</div>
-                14,370 Grocery SKUs · 10 Stores<br>
-                8 Produce Lines · 16 Fresh/Rotten Classes<br>
-                M5 LightGBM + ViT-B/32 Vision
+                14,370 M5 FOODS SKUs · 10 Stores<br>
+                8 Fruit Species · 16 Fresh/Rotten Classes<br>
+                M5 LightGBM + CLIP ViT-B/32 Vision
             </div>
             """,
             unsafe_allow_html=True,

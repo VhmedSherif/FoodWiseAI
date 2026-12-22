@@ -1,7 +1,3 @@
-# DL Trained Model (`dl/model/`)
+# Champion Produce Vision Artifact (`dl/model/`)
 
-Upload the best trained CNN model here:
-
-- `best_cnn_fruits.keras`
-
-> Note: If the file size is larger than `95 MB` (GitHub rejects individual files over `100 MB`), upload it to Google Drive with **Anyone with the link** access and paste the share link below so the Streamlit app can download it automatically at runtime.
+- `best_cnn_fruits.json` — Portable hybrid `CLIP ViT-B/32` linear-probe weights, zero-shot class text centroids, and normalization parameters used by `app/streamlit_app.py` for 4-view TTA classification and zero-retraining Out-of-Distribution (`OOD`) abstention.

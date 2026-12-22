@@ -1,6 +1,3 @@
-# ML Trained Model (`ml/model/`)
+# Champion Demand Forecasting Artifact (`ml/model/`)
 
-Upload the serialized best forecasting pipeline here:
-- `best_ml_model.joblib` (save the complete pipeline including preprocessing).
-
-Note: If the file exceeds `95 MB`, upload it to cloud storage with link sharing enabled and paste the download link in this `README.md`.
+- `best_ml_model.json` — Portable JSON serialization of the fitted `ColumnTransformer` (`OneHotEncoder` + `StandardScaler`) and champion `LightGBM` regressor (`n_estimators=120`, `learning_rate=0.05`, `num_leaves=31`), enabling fast, dependency-safe inference in `app/streamlit_app.py`.

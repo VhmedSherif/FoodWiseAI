@@ -1,4 +1,3 @@
-# ML Notebooks (`ml/notebooks/`)
+# ML Training & Evaluation Notebook (`ml/notebooks/`)
 
-Upload the executed demand forecasting notebook here:
-- `M5_ML.ipynb` (with outputs visible; do not upload `M5_prepared.csv` or `M5_prepared.parquet`).
+- `M5_ML.ipynb` — Executed 5-model M5 demand forecasting notebook with strict chronological `TimeSeriesSplit` cross-validation and unseen 28-day holdout diagnostics.
