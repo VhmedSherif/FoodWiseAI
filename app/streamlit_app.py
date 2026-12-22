@@ -860,9 +860,9 @@ def render_sidebar() -> str:
             """
             <div class="fw-muted" style="font-size: 0.8rem; line-height: 1.55;">
                 <div style="font-weight: 600; color: #141413; margin-bottom: 0.25rem;">Active Coverage</div>
-                14,370 M5 FOODS SKUs · 10 Stores<br>
-                FOODS_1 · FOODS_2 · FOODS_3<br>
-                16 Fruit Classes · LightGBM + CLIP ViT-B/32
+                14,370 Grocery SKUs · 10 Stores<br>
+                8 Produce Lines · 16 Fresh/Rotten Classes<br>
+                M5 LightGBM + ViT-B/32 Vision
             </div>
             """,
             unsafe_allow_html=True,
@@ -969,9 +969,9 @@ def render_bi_insights() -> None:
             """
             <div class="fw-bi-banner">
                 <div>
-                    <div class="fw-bi-banner-title">Walmart M5 FOODS Demand &amp; Overstock Exposure</div>
+                    <div class="fw-bi-banner-title">Retail Food Waste &amp; Demand Intelligence</div>
                     <div class="fw-bi-banner-sub">
-                        Trailing-Year Walmart M5 FOODS Catalog (14,370 SKUs · 10 Stores · +14.9% Avg / +27.8% Peak WI SNAP Lift) — Click Any Chart Bar or Slicer to Cross-Filter
+                        Trailing-Year Walmart M5 Foods Catalog (14,370 SKUs · 10 Stores · +14.9% Avg / +27.8% Peak WI SNAP Lift) — Click Any Chart Bar or Slicer to Cross-Filter
                     </div>
                 </div>
             </div>
@@ -980,7 +980,7 @@ def render_bi_insights() -> None:
         )
     with top_r:
         waste_level = _slicer_control(
-            "waste_tier (Est. Overstock Exposure)",
+            "Overstock Waste Exposure Level",
             ["All", "High", "Medium", "Low"],
             key="bi_waste_tier",
         )
@@ -994,35 +994,35 @@ def render_bi_insights() -> None:
     s1, s2, s3, s4 = st.columns([1.1, 0.9, 1.35, 0.95], gap="medium")
     with s1:
         qtr_short = _slicer_control(
-            "quarter",
+            "Fiscal Quarter",
             ["All", "Q1", "Q2", "Q3", "Q4"],
             key="bi_qtr",
         )
         quarter_sel = qtr_map.get(qtr_short, "All Quarters")
     with s2:
         state_sel = _slicer_control(
-            "state_id",
+            "State Market",
             ["All", "CA", "TX", "WI"],
             key="bi_state",
         )
     with s3:
         dept_sel = _slicer_control(
-            "dept_id",
+            "Foods Department",
             ["All", "FOODS_1", "FOODS_2", "FOODS_3"],
             key="bi_dept",
         )
     with s4:
         snap_sel = _slicer_control(
-            "snap",
-            ["All", "snap=1", "snap=0"],
+            "SNAP Schedule",
+            ["All", "SNAP", "Regular"],
             key="bi_snap",
         )
 
     active_cfs = [
-        f"dept_id: {st.session_state['bi_cf_dept']}" if st.session_state["bi_cf_dept"] else "",
-        f"month_name: {st.session_state['bi_cf_month']}" if st.session_state["bi_cf_month"] else "",
-        f"store_id: {st.session_state['bi_cf_store']}" if st.session_state["bi_cf_store"] else "",
-        f"weekday: {st.session_state['bi_cf_weekday']}" if st.session_state["bi_cf_weekday"] else "",
+        f"Dept: {DEPT_DISPLAY_NAMES.get(st.session_state['bi_cf_dept'], st.session_state['bi_cf_dept'])}" if st.session_state["bi_cf_dept"] else "",
+        f"Month: {st.session_state['bi_cf_month']}" if st.session_state["bi_cf_month"] else "",
+        f"Store: {st.session_state['bi_cf_store']}" if st.session_state["bi_cf_store"] else "",
+        f"Day: {st.session_state['bi_cf_weekday']}" if st.session_state["bi_cf_weekday"] else "",
     ]
     active_cfs = [x for x in active_cfs if x]
     if active_cfs:
@@ -1040,9 +1040,9 @@ def render_bi_insights() -> None:
         base_flt = base_flt[base_flt["state_id"] == state_sel]
     if dept_sel != "All":
         base_flt = base_flt[base_flt["dept_id"] == dept_sel]
-    if snap_sel == "snap=1":
+    if snap_sel == "SNAP":
         base_flt = base_flt[base_flt["snap"] == 1]
-    elif snap_sel == "snap=0":
+    elif snap_sel == "Regular":
         base_flt = base_flt[base_flt["snap"] == 0]
 
     flt = base_flt.copy()
@@ -1073,12 +1073,12 @@ def render_bi_insights() -> None:
     waste_rate_pct = (waste_units / max(ordered_supply, 1.0)) * 100.0
 
     k_cols = st.columns(7, gap="small")
-    k_cols[0].markdown(_bi_kpi_html("active_skus", _fmt_compact(active_skus), "M5 FOODS series"), unsafe_allow_html=True)
-    k_cols[1].markdown(_bi_kpi_html("Est. Supply", _fmt_compact(ordered_supply), "units_sold + est_waste"), unsafe_allow_html=True)
-    k_cols[2].markdown(_bi_kpi_html("est_waste_units", _fmt_compact(waste_units), f"{waste_rate_pct:.2f}% est. proxy"), unsafe_allow_html=True)
-    k_cols[3].markdown(_bi_kpi_html("units_sold", _fmt_compact(units_sold), "Verified M5 sales", alt=True), unsafe_allow_html=True)
-    k_cols[4].markdown(_bi_kpi_html("revenue", _fmt_compact(gross_rev, "$"), "sales × sell_price", alt=True), unsafe_allow_html=True)
-    k_cols[5].markdown(_bi_kpi_html("Avg Daily Sales", _fmt_compact(avg_daily_demand), "units_sold / day"), unsafe_allow_html=True)
+    k_cols[0].markdown(_bi_kpi_html("Active SKUs", _fmt_compact(active_skus), "Store-item series"), unsafe_allow_html=True)
+    k_cols[1].markdown(_bi_kpi_html("Est. Ordered Supply", _fmt_compact(ordered_supply), "Sales + est. buffer"), unsafe_allow_html=True)
+    k_cols[2].markdown(_bi_kpi_html("Est. Overstock Waste", _fmt_compact(waste_units), f"{waste_rate_pct:.2f}% est. exposure"), unsafe_allow_html=True)
+    k_cols[3].markdown(_bi_kpi_html("Units Sold", _fmt_compact(units_sold), "Verified M5 sales", alt=True), unsafe_allow_html=True)
+    k_cols[4].markdown(_bi_kpi_html("Gross Revenue", _fmt_compact(gross_rev, "$"), "Retail sell value", alt=True), unsafe_allow_html=True)
+    k_cols[5].markdown(_bi_kpi_html("Daily Demand", _fmt_compact(avg_daily_demand), "Avg units / day"), unsafe_allow_html=True)
     k_cols[6].markdown(_bi_kpi_html("Vision F1", "98.54%", "16-Class ViT-B/32", alt=True), unsafe_allow_html=True)
 
     st.markdown("<div style='height:0.75rem;'></div>", unsafe_allow_html=True)
@@ -1097,7 +1097,7 @@ def render_bi_insights() -> None:
 
     with r1_c1:
         with st.container(border=True):
-            _bi_chart_header("Est. Overstock by dept_id", "est_waste_units across FOODS_1..3 · Click bar to cross-filter")
+            _bi_chart_header("Food Department Overstock Waste", "Estimated waste units · Click bar to cross-filter")
             dept_src = base_flt if quarter_sel == "All Quarters" else base_flt[base_flt["quarter"] == quarter_sel]
             dept_df = (
                 dept_src.groupby("dept_id", as_index=False)
@@ -1138,7 +1138,7 @@ def render_bi_insights() -> None:
 
     with r1_c2:
         with st.container(border=True):
-            _bi_chart_header("Top Months by est_waste_units", "Top 6 month_name slices · Click column to cross-filter")
+            _bi_chart_header("Highest Overstock Waste Months", "Top 6 exposure months · Click column to cross-filter")
             mon_src = flt if st.session_state["bi_cf_month"] is None else base_flt
             if quarter_sel != "All Quarters":
                 mon_src = mon_src[mon_src["quarter"] == quarter_sel]
@@ -1180,7 +1180,7 @@ def render_bi_insights() -> None:
 
     with r1_c3:
         with st.container(border=True):
-            _bi_chart_header("units_sold Trend by quarter", "Quarterly M5 sales trajectory · Hover for revenue & est_waste")
+            _bi_chart_header("Units Sold Trend by Quarter", "Quarterly demand trajectory · Hover for revenue & waste")
             q_order = ["Qtr 1", "Qtr 2", "Qtr 3", "Qtr 4"]
             q_df = (
                 flt_all_qtrs.groupby("quarter", as_index=False)
@@ -1232,17 +1232,17 @@ def render_bi_insights() -> None:
 
     with r2_c1:
         with st.container(border=True):
-            _bi_chart_header("est_waste_units by M5 Calendar Flags", "Share across snap, is_weekend & has_event combinations")
+            _bi_chart_header("Overstock Waste by Demand Regime", "Share of waste exposure across retail calendar regimes")
             midweek_mask = (flt["is_weekend"] == 0) & (flt["snap"] == 0) & (flt["has_event"] == 0)
             snap_mask = (flt["snap"] == 1) & (flt["has_event"] == 0)
             wknd_reg_mask = (flt["is_weekend"] == 1) & (flt["snap"] == 0) & (flt["has_event"] == 0)
             event_mask = flt["has_event"] == 1
 
             reg_vals = [
-                ("Regular Weekday (all=0)", float(flt.loc[midweek_mask, "est_waste_units"].sum()), "#C96442"),
-                ("snap=1 (has_event=0)", float(flt.loc[snap_mask, "est_waste_units"].sum()), "#D9A066"),
-                ("is_weekend=1 (snap=0)", float(flt.loc[wknd_reg_mask, "est_waste_units"].sum()), "#788C5D"),
-                ("has_event=1", float(flt.loc[event_mask, "est_waste_units"].sum()), "#4A6B82"),
+                ("Mid-Week Quiet", float(flt.loc[midweek_mask, "est_waste_units"].sum()), "#C96442"),
+                ("SNAP Window", float(flt.loc[snap_mask, "est_waste_units"].sum()), "#D9A066"),
+                ("Weekend Buffer", float(flt.loc[wknd_reg_mask, "est_waste_units"].sum()), "#788C5D"),
+                ("Holiday / Event", float(flt.loc[event_mask, "est_waste_units"].sum()), "#4A6B82"),
             ]
             reg_vals = [(lbl, v, col) for lbl, v, col in reg_vals if v > 0]
             if HAS_PLOTLY and reg_vals:
@@ -1274,7 +1274,7 @@ def render_bi_insights() -> None:
 
     with r2_c2:
         with st.container(border=True):
-            _bi_chart_header("Top store_id by est_waste_units", "Highest exposure M5 stores · Click bar to cross-filter")
+            _bi_chart_header("Top Stores Generating Waste", "Highest waste branches · Click store bar to cross-filter")
             st_src = flt if st.session_state["bi_cf_store"] is None else base_flt
             if quarter_sel != "All Quarters":
                 st_src = st_src[st_src["quarter"] == quarter_sel]
@@ -1321,7 +1321,7 @@ def render_bi_insights() -> None:
 
     with r2_c3:
         with st.container(border=True):
-            _bi_chart_header("est_waste_units by weekday", "Estimated unsold buffer by weekday · Click bar to cross-filter")
+            _bi_chart_header("Day-of-Week Waste Exposure", "Unsold buffer by weekday · Click day bar to cross-filter")
             wd_src = flt if st.session_state["bi_cf_weekday"] is None else base_flt
             if quarter_sel != "All Quarters":
                 wd_src = wd_src[wd_src["quarter"] == quarter_sel]
@@ -1367,24 +1367,25 @@ def render_bi_insights() -> None:
             b_l, b_r = st.columns([1.45, 1.0], gap="large")
             with b_l:
                 _bi_chart_header(
-                    "16-Class Fruit Vision · Rotten Class F1-Scores (per_class_metrics.csv)",
-                    "Unseen holdout test F1-Score across original Rotten* class names (%)",
+                    "16-Class Produce Spoilage Inspection · Per-Fruit Rotten Detection F1-Score",
+                    "Unseen holdout test accuracy across all 8 fruit species (%)",
                 )
                 rotten_cls = df_per_cls[df_per_cls["class_name"].str.startswith("Rotten")].copy()
+                rotten_cls["fruit"] = rotten_cls["class_name"].str.replace("Rotten", "", regex=False)
                 rotten_cls = rotten_cls.sort_values("f1_score", ascending=True)
                 if HAS_PLOTLY:
                     fig7 = go.Figure(
                         go.Bar(
                             x=rotten_cls["f1_score"] * 100.0,
-                            y=[f"{c}  " for c in rotten_cls["class_name"]],
+                            y=[f"{f}  " for f in rotten_cls["fruit"]],
                             orientation="h",
                             text=[f" {v * 100:.1f}%" for v in rotten_cls["f1_score"]],
                             textposition="outside",
                             textfont={"size": 10.8, "color": "#141413"},
                             cliponaxis=False,
                             marker={"color": "#C96442", "cornerradius": 4},
-                            customdata=np.stack([rotten_cls["class_name"], rotten_cls["precision"] * 100.0, rotten_cls["recall"] * 100.0], axis=-1),
-                            hovertemplate="<b>%{customdata[0]}</b><br>f1_score: %{x:.2f}%<br>precision: %{customdata[1]:.2f}% · recall: %{customdata[2]:.2f}%<extra></extra>",
+                            customdata=np.stack([rotten_cls["fruit"], rotten_cls["precision"] * 100.0, rotten_cls["recall"] * 100.0], axis=-1),
+                            hovertemplate="<b>Rotten %{customdata[0]}</b><br>F1-Score: %{x:.2f}%<br>Precision: %{customdata[1]:.2f}% · Recall: %{customdata[2]:.2f}%<extra></extra>",
                         )
                     )
                     _editorial_plotly_layout(fig7, height=235, margin={"l": 12, "r": 58, "t": 6, "b": 12})
@@ -1435,20 +1436,20 @@ def _render_replenishment_simulator_fragment(ml_model: Any) -> None:
 
     with st.container(border=True):
         r1c1, r1c2, r1c3, r1c4 = st.columns(4, gap="medium")
-        state_id = r1c1.selectbox("state_id", ["CA", "TX", "WI"], key="m5_state_market")
+        state_id = r1c1.selectbox("State Market", ["CA", "TX", "WI"], key="m5_state_market")
         store_id = r1c2.selectbox(
-            "store_id",
+            "Store Branch",
             store_map[state_id],
             key=f"m5_store_branch_{state_id}",
         )
         dept_id = r1c3.selectbox(
-            "dept_id",
+            "Foods Department",
             ["FOODS_1", "FOODS_2", "FOODS_3"],
             index=1,
             key="m5_dept_id",
         )
         sell_price = r1c4.number_input(
-            "sell_price ($)",
+            "Unit Retail Price ($)",
             min_value=0.25,
             max_value=50.0,
             value=2.98,
@@ -1458,27 +1459,27 @@ def _render_replenishment_simulator_fragment(ml_model: Any) -> None:
 
         r2c1, r2c2, r2c3, r2c4 = st.columns([1.25, 1.0, 1.0, 1.0], gap="medium")
         baseline_daily = r2c1.number_input(
-            "Baseline Daily Sales (auto-derives lag_* / rolling_mean_*)",
+            "Typical Daily Sales Velocity (units/day)",
             min_value=0.0,
             max_value=500.0,
             value=13.5,
             step=0.5,
             key="m5_baseline_daily",
         )
-        snap_active = r2c2.checkbox("snap (1 = Active)", value=True, key="m5_snap_active")
-        is_weekend = r2c3.checkbox("is_weekend (1 = Sat/Sun)", value=False, key="m5_is_weekend")
-        has_event = r2c4.checkbox("has_event (1 = Event)", value=False, key="m5_has_event")
+        snap_active = r2c2.checkbox("SNAP Benefit Window", value=True, key="m5_snap_active")
+        is_weekend = r2c3.checkbox("Weekend (Sat / Sun)", value=False, key="m5_is_weekend")
+        has_event = r2c4.checkbox("Holiday / Store Event", value=False, key="m5_has_event")
 
-        with st.expander("Historical Lag & Rolling Features (lag_7, lag_28, rolling_mean_7, rolling_mean_28)"):
-            st.caption("Enable custom feature overrides to pass exact lag_7, lag_28, rolling_mean_7, and rolling_mean_28 values.")
+        with st.expander("Advanced Historical Lag & Rolling Window Controls (Optional)"):
+            st.caption("Enable custom lag overrides to test specific 7-day vs. 28-day demand momentum scenarios.")
             use_custom_lags = st.checkbox(
-                "Override automatic derivation with exact lag / rolling_mean feature values",
+                "Override automatic lag derivation with custom historical values",
                 value=False,
                 key="m5_use_custom_lags",
             )
             lc1, lc2, lc3, lc4 = st.columns(4, gap="medium")
             c_lag_7 = lc1.number_input(
-                "lag_7",
+                "Sales Lag 7d (units)",
                 min_value=0.0,
                 max_value=500.0,
                 value=14.0,
@@ -1487,7 +1488,7 @@ def _render_replenishment_simulator_fragment(ml_model: Any) -> None:
                 key="m5_c_lag_7",
             )
             c_lag_28 = lc2.number_input(
-                "lag_28",
+                "Sales Lag 28d (units)",
                 min_value=0.0,
                 max_value=500.0,
                 value=12.0,
@@ -1496,7 +1497,7 @@ def _render_replenishment_simulator_fragment(ml_model: Any) -> None:
                 key="m5_c_lag_28",
             )
             c_roll_7 = lc3.number_input(
-                "rolling_mean_7",
+                "7-Day Rolling Mean",
                 min_value=0.0,
                 max_value=500.0,
                 value=13.4,
@@ -1505,7 +1506,7 @@ def _render_replenishment_simulator_fragment(ml_model: Any) -> None:
                 key="m5_c_roll_7",
             )
             c_roll_28 = lc4.number_input(
-                "rolling_mean_28",
+                "28-Day Rolling Mean",
                 min_value=0.0,
                 max_value=500.0,
                 value=12.8,
@@ -1624,7 +1625,16 @@ def render_demand_forecast() -> None:
             "28-day unseen chronological holdout evaluation (TimeSeriesSplit CV)",
         )
         if df_comp is not None and not df_comp.empty:
-            st.dataframe(df_comp, hide_index=True, **_DF_WIDTH_KW)
+            clean_comp = df_comp.rename(
+                columns={
+                    "model": "Model",
+                    "CV_RMSE": "CV RMSE",
+                    "RMSE": "Holdout RMSE",
+                    "MAE": "Holdout MAE",
+                    "R2": "Holdout R²",
+                }
+            )
+            st.dataframe(clean_comp, hide_index=True, **_DF_WIDTH_KW)
 
     with c_right:
         _bi_chart_header(
@@ -1634,7 +1644,22 @@ def render_demand_forecast() -> None:
         if df_imp is not None and len(df_imp.columns) >= 2 and HAS_PLOTLY:
             f_col, v_col = df_imp.columns[0], df_imp.columns[1]
             top_df = df_imp.sort_values(by=v_col, ascending=True).tail(8).copy()
-            top_df["label"] = top_df[f_col].astype(str).map(lambda k: f"{k}  ")
+            nice_names = {
+                "rolling_mean_7": "7-Day Rolling Sales  ",
+                "rolling_mean_28": "28-Day Rolling Sales  ",
+                "lag_28": "28-Day Sales Lag  ",
+                "lag_7": "7-Day Sales Lag  ",
+                "sell_price": "Unit Retail Price  ",
+                "is_weekend": "Weekend Indicator  ",
+                "snap": "SNAP Benefit Window  ",
+                "store_id_CA_1": "Store CA_1 Baseline  ",
+                "store_id_WI_2": "Store WI_2 Baseline  ",
+                "dept_id_FOODS_1": "Department FOODS_1  ",
+                "dept_id_FOODS_2": "Department FOODS_2  ",
+                "dept_id_FOODS_3": "Department FOODS_3  ",
+                "has_event": "Calendar Event  ",
+            }
+            top_df["label"] = top_df[f_col].astype(str).map(lambda k: nice_names.get(k, f"{k}  "))
             fig_imp = go.Figure(
                 go.Bar(
                     x=top_df[v_col] * 100.0,
@@ -2016,7 +2041,7 @@ def _render_fruit_commercial_fragment(cached_samples: list[dict[str, Any]], clas
     )
 
     with st.container(border=True):
-        st.markdown(f"**Simulated Batch Economics & M5 Demand Bridge (`dept_id = FOODS_2`)** *(Editable preset defaults for {dominant_fruit})*")
+        st.markdown(f"**Commercial Batch & M5 Store Demand Parameters** *(Auto-loaded for {dominant_fruit} — instant live updates)*")
         c1, c2, c3, c4, c5, c6 = st.columns([1.05, 1.0, 1.0, 1.15, 0.95, 0.95])
         batch_kg_each = c1.number_input(
             "Crate / Batch Weight (kg)",
@@ -2051,20 +2076,20 @@ def _render_fruit_commercial_fragment(cached_samples: list[dict[str, Any]], clas
             key=f"fin_md_pct_{batch_sig}",
         )
         store_sel = c5.selectbox(
-            "store_id (M5 ML)",
+            "Target Store (ML)",
             ["CA_1", "CA_2", "CA_3", "CA_4", "TX_1", "TX_2", "TX_3", "WI_1", "WI_2", "WI_3"],
             index=0,
             key=f"fin_store_ml_{batch_sig}",
         )
         snap_day = c6.selectbox(
-            "M5 Calendar Flags",
-            ["snap=1, is_weekend=1", "snap=1, is_weekend=0", "snap=0, is_weekend=1", "snap=0, is_weekend=0"],
+            "Demand Regime",
+            ["SNAP + Weekend", "SNAP Weekday", "Regular Weekend", "Regular Weekday"],
             index=1,
             key=f"fin_regime_ml_{batch_sig}",
         )
 
-    is_snap = "snap=1" in snap_day
-    is_wknd = "is_weekend=1" in snap_day
+    is_snap = "SNAP" in snap_day
+    is_wknd = "Weekend" in snap_day
 
     inspections: list[dict[str, Any]] = []
     valid_inspections: list[dict[str, Any]] = []
@@ -2120,7 +2145,7 @@ def _render_fruit_commercial_fragment(cached_samples: list[dict[str, Any]], clas
         valid_inspections.append(item)
         audit_rows.append({
             "Image File": item["filename"],
-            "Detected Class": item["top_label"],
+            "Detected Class": f"{item['condition']} {item['fruit_name']}",
             "Condition": item["condition"],
             "Class Confidence (%)": round(item["top_conf"], 1),
             "Rotten Certainty (%)": round(item["rotten_cert"], 1),
@@ -2180,7 +2205,7 @@ def _render_fruit_commercial_fragment(cached_samples: list[dict[str, Any]], clas
             it = inspections[idx]
             if it.get("is_ood", False):
                 return f"Sample #{idx + 1}: {it['filename']} — Unsupported / No Model Info"
-            return f"Sample #{idx + 1}: {it['filename']} — {it['top_label']} (P&L: ${it['fin']['profit_full']:+.2f})"
+            return f"Sample #{idx + 1}: {it['filename']} — {it['condition']} {it['fruit_name']} (P&L: ${it['fin']['profit_full']:+.2f})"
 
         selected_idx = st.selectbox(
             "Inspect Individual Crate Photo & Financial Breakdown:",
@@ -2268,7 +2293,7 @@ def _render_fruit_commercial_fragment(cached_samples: list[dict[str, Any]], clas
                     </span>
                 </div>
                 <div class="fw-serif" style="font-size:1.55rem;margin-top:0.55rem;">
-                    {cur['top_label']} · Simulated Batch P&amp;L Diagnosis
+                    {condition} {fruit_name} · Commercial Batch Diagnosis
                 </div>
                 <div class="fw-muted" style="margin-top:0.2rem;">
                     Class Confidence: <strong>{cur['top_conf']:.1f}%</strong> ·
@@ -2426,7 +2451,17 @@ def render_fruit_freshness() -> None:
         "Unseen 16-class produce holdout test evaluation (480 test images · 30 per class)",
     )
     if df_dl_comp is not None and not df_dl_comp.empty:
-        st.dataframe(df_dl_comp, hide_index=True, **_DF_WIDTH_KW)
+        clean_dl = df_dl_comp.rename(
+            columns={
+                "model": "Architecture",
+                "params": "Parameters",
+                "accuracy": "Test Accuracy",
+                "precision": "Macro Precision",
+                "recall": "Macro Recall",
+                "f1": "Macro F1-Score",
+            }
+        )
+        st.dataframe(clean_dl, hide_index=True, **_DF_WIDTH_KW)
     else:
         st.markdown(
             """
