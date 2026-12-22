@@ -955,114 +955,33 @@ def _editorial_plotly_layout(fig: Any, height: int = 250, margin: dict[str, int]
     return fig
 
 
-def render_bi_insights() -> None:
-    cube = load_csv_safe(BI_CUBE_PATH)
-    df_per_cls = load_csv_safe(DL_PER_CLASS_PATH)
+def _render_bi_export_strip(flt: pd.DataFrame, bullets_html: str, dl_key: str) -> None:
+    with st.container(border=True):
+        c_l, c_r = st.columns([3.1, 1.0], gap="medium")
+        with c_l:
+            _bi_chart_header("Actionable Retail Takeaways", "Live operational insights for the active slicer & cross-filter selection")
+            st.markdown(
+                f"<ul class='fw-muted' style='padding-left:1.1rem;margin-top:0.25rem;margin-bottom:0.2rem;line-height:1.58;font-size:0.88rem;'>{bullets_html}</ul>",
+                unsafe_allow_html=True,
+            )
+        with c_r:
+            st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
+            st.download_button(
+                label="Export Active Filtered BI Slice (CSV)",
+                data=flt.to_csv(index=False).encode("utf-8"),
+                file_name="FoodWiseAI_Filtered_BI_Slice.csv",
+                mime="text/csv",
+                key=dl_key,
+            )
 
-    for cf_key in ("bi_cf_dept", "bi_cf_month", "bi_cf_store", "bi_cf_weekday"):
-        if cf_key not in st.session_state:
-            st.session_state[cf_key] = None
 
-    top_l, top_r = st.columns([1.55, 1.0], gap="medium")
-    with top_l:
-        st.markdown(
-            """
-            <div class="fw-bi-banner">
-                <div>
-                    <div class="fw-bi-banner-title">Retail Food Waste &amp; Demand Intelligence</div>
-                    <div class="fw-bi-banner-sub">
-                        Trailing-Year Walmart M5 Foods Catalog (14,370 SKUs · 10 Stores · +14.9% Avg / +27.8% Peak WI SNAP Lift) — Click Any Chart Bar or Slicer to Cross-Filter
-                    </div>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with top_r:
-        waste_level = _slicer_control(
-            "Overstock Waste Exposure Level",
-            ["All", "High", "Medium", "Low"],
-            key="bi_waste_tier",
-        )
-
-    if cube is None or cube.empty:
-        st.warning("BI cube `eda/m5/m5_bi_insights_cube.csv` not found.")
-        return
-
-    # Compact, non-clipping slicer labels with balanced column widths
-    qtr_map = {"All": "All Quarters", "Q1": "Qtr 1", "Q2": "Qtr 2", "Q3": "Qtr 3", "Q4": "Qtr 4"}
-    s1, s2, s3, s4 = st.columns([1.1, 0.9, 1.35, 0.95], gap="medium")
-    with s1:
-        qtr_short = _slicer_control(
-            "Fiscal Quarter",
-            ["All", "Q1", "Q2", "Q3", "Q4"],
-            key="bi_qtr",
-        )
-        quarter_sel = qtr_map.get(qtr_short, "All Quarters")
-    with s2:
-        state_sel = _slicer_control(
-            "State Market",
-            ["All", "CA", "TX", "WI"],
-            key="bi_state",
-        )
-    with s3:
-        dept_sel = _slicer_control(
-            "Foods Department",
-            ["All", "FOODS_1", "FOODS_2", "FOODS_3"],
-            key="bi_dept",
-        )
-    with s4:
-        snap_sel = _slicer_control(
-            "SNAP Schedule",
-            ["All", "SNAP", "Regular"],
-            key="bi_snap",
-        )
-
-    active_cfs = [
-        f"Dept: {DEPT_DISPLAY_NAMES.get(st.session_state['bi_cf_dept'], st.session_state['bi_cf_dept'])}" if st.session_state["bi_cf_dept"] else "",
-        f"Month: {st.session_state['bi_cf_month']}" if st.session_state["bi_cf_month"] else "",
-        f"Store: {st.session_state['bi_cf_store']}" if st.session_state["bi_cf_store"] else "",
-        f"Day: {st.session_state['bi_cf_weekday']}" if st.session_state["bi_cf_weekday"] else "",
-    ]
-    active_cfs = [x for x in active_cfs if x]
-    if active_cfs:
-        cf_c1, cf_c2 = st.columns([3.5, 1.0])
-        cf_c1.info("Active Chart Cross-Filters: **" + " · ".join(active_cfs) + "** (click same bar again or reset)")
-        if cf_c2.button("Reset Chart Cross-Filters", key="bi_reset_cf"):
-            for cf_key in ("bi_cf_dept", "bi_cf_month", "bi_cf_store", "bi_cf_weekday"):
-                st.session_state[cf_key] = None
-            st.rerun()
-
-    base_flt = cube.copy()
-    if waste_level != "All":
-        base_flt = base_flt[base_flt["waste_tier"] == waste_level]
-    if state_sel != "All":
-        base_flt = base_flt[base_flt["state_id"] == state_sel]
-    if dept_sel != "All":
-        base_flt = base_flt[base_flt["dept_id"] == dept_sel]
-    if snap_sel == "SNAP":
-        base_flt = base_flt[base_flt["snap"] == 1]
-    elif snap_sel == "Regular":
-        base_flt = base_flt[base_flt["snap"] == 0]
-
-    flt = base_flt.copy()
-    if st.session_state["bi_cf_dept"]:
-        flt = flt[flt["dept_id"] == st.session_state["bi_cf_dept"]]
-    if st.session_state["bi_cf_month"]:
-        flt = flt[flt["month_name"] == st.session_state["bi_cf_month"]]
-    if st.session_state["bi_cf_store"]:
-        flt = flt[flt["store_id"] == st.session_state["bi_cf_store"]]
-    if st.session_state["bi_cf_weekday"]:
-        flt = flt[flt["weekday"] == st.session_state["bi_cf_weekday"]]
-
-    flt_all_qtrs = flt.copy()
-    if quarter_sel != "All Quarters":
-        flt = flt[flt["quarter"] == quarter_sel]
-
-    if flt.empty:
-        st.info("No records match the selected slicer & cross-filter combination. Reset one of the filters above.")
-        return
-
+def _render_bi_page1_overview(
+    flt: pd.DataFrame,
+    flt_all_qtrs: pd.DataFrame,
+    base_flt: pd.DataFrame,
+    quarter_sel: str,
+    p_cfg: dict[str, Any],
+) -> None:
     active_skus = int(flt.groupby(["store_id", "dept_id"])["active_skus"].first().sum())
     units_sold = float(flt["units_sold"].sum())
     waste_units = float(flt["est_waste_units"].sum())
@@ -1071,6 +990,11 @@ def render_bi_insights() -> None:
     avg_store_days = max(1.0, float(flt.groupby(["store_id", "dept_id"])["days_count"].sum().median()))
     avg_daily_demand = units_sold / avg_store_days
     waste_rate_pct = (waste_units / max(ordered_supply, 1.0)) * 100.0
+    zero_rate_pct = (
+        float(flt["zero_sku_days"].sum())
+        / max(float((flt["active_skus"] * flt["days_count"]).sum()), 1.0)
+        * 100.0
+    )
 
     k_cols = st.columns(7, gap="small")
     k_cols[0].markdown(_bi_kpi_html("Active SKUs", _fmt_compact(active_skus), "Store-item series"), unsafe_allow_html=True)
@@ -1079,20 +1003,13 @@ def render_bi_insights() -> None:
     k_cols[3].markdown(_bi_kpi_html("Units Sold", _fmt_compact(units_sold), "Verified M5 sales", alt=True), unsafe_allow_html=True)
     k_cols[4].markdown(_bi_kpi_html("Gross Revenue", _fmt_compact(gross_rev, "$"), "Retail sell value", alt=True), unsafe_allow_html=True)
     k_cols[5].markdown(_bi_kpi_html("Daily Demand", _fmt_compact(avg_daily_demand), "Avg units / day"), unsafe_allow_html=True)
-    k_cols[6].markdown(_bi_kpi_html("Vision F1", "98.54%", "16-Class ViT-B/32", alt=True), unsafe_allow_html=True)
+    k_cols[6].markdown(_bi_kpi_html("Zero-Sale Rate", f"{zero_rate_pct:.1f}%", "Intermittent SKU-days"), unsafe_allow_html=True)
 
     st.markdown("<div style='height:0.75rem;'></div>", unsafe_allow_html=True)
 
-    dept_labels_map = {
-        "FOODS_3": "FOODS_3  ",
-        "FOODS_2": "FOODS_2  ",
-        "FOODS_1": "FOODS_1  ",
-    }
-    p_cfg = {"displayModeBar": False}
+    dept_labels_map = {"FOODS_3": "FOODS_3  ", "FOODS_2": "FOODS_2  ", "FOODS_1": "FOODS_1  "}
 
-    # -----------------------------------------------------------------------
-    # ROW 1: 3 Interactive Click-to-Cross-Filter Plotly Visuals
-    # -----------------------------------------------------------------------
+    # Row 1: Department Overstock · Top Waste Months · Quarterly Trajectory
     r1_c1, r1_c2, r1_c3 = st.columns(3, gap="medium")
 
     with r1_c1:
@@ -1127,7 +1044,7 @@ def render_bi_insights() -> None:
                 _editorial_plotly_layout(fig1, height=245, margin={"l": 12, "r": 56, "t": 8, "b": 12})
                 fig1.update_xaxes(showticklabels=False, showline=False, range=[0, float(dept_df["waste"].max()) * 1.32])
                 fig1.update_yaxes(showline=False)
-                ev1 = st.plotly_chart(fig1, theme=None, config=p_cfg, key="pbi_c1_dept", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
+                ev1 = st.plotly_chart(fig1, theme=None, config=p_cfg, key="pbi_p1_dept", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
                 pt1 = _extract_plotly_clicked_point(ev1)
                 if pt1 and "customdata" in pt1:
                     clicked_dept = str(pt1["customdata"][0])
@@ -1169,7 +1086,7 @@ def render_bi_insights() -> None:
                 )
                 _editorial_plotly_layout(fig2, height=245, margin={"l": 12, "r": 12, "t": 24, "b": 22})
                 fig2.update_yaxes(showticklabels=False, showline=False, range=[0, float(mon_df["est_waste_units"].max()) * 1.28])
-                ev2 = st.plotly_chart(fig2, theme=None, config=p_cfg, key="pbi_c2_mon", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
+                ev2 = st.plotly_chart(fig2, theme=None, config=p_cfg, key="pbi_p1_mon", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
                 pt2 = _extract_plotly_clicked_point(ev2)
                 if pt2 and "customdata" in pt2:
                     clicked_mon = str(pt2["customdata"][0])
@@ -1212,22 +1129,11 @@ def render_bi_insights() -> None:
                 y_min, y_max = float(q_df["units_sold"].min()), float(q_df["units_sold"].max())
                 span = max(y_max - y_min, y_max * 0.14, 1.0)
                 _editorial_plotly_layout(fig3, height=245, margin={"l": 16, "r": 22, "t": 26, "b": 22})
-                fig3.update_xaxes(
-                    tickmode="array",
-                    tickvals=x_idx,
-                    ticktext=list(q_df["quarter"]),
-                    range=[-0.42, 3.42],
-                )
-                fig3.update_yaxes(
-                    showticklabels=False,
-                    showline=False,
-                    range=[max(0.0, y_min - span * 0.60), y_max + span * 0.62],
-                )
-                st.plotly_chart(fig3, theme=None, config=p_cfg, key="pbi_c3_qtr", **_PLOTLY_WIDTH_KW)
+                fig3.update_xaxes(tickmode="array", tickvals=x_idx, ticktext=list(q_df["quarter"]), range=[-0.42, 3.42])
+                fig3.update_yaxes(showticklabels=False, showline=False, range=[max(0.0, y_min - span * 0.60), y_max + span * 0.62])
+                st.plotly_chart(fig3, theme=None, config=p_cfg, key="pbi_p1_qtr", **_PLOTLY_WIDTH_KW)
 
-    # -----------------------------------------------------------------------
-    # ROW 2: 3 Interactive Plotly Visuals (Donut + Top Stores + Day-of-Week)
-    # -----------------------------------------------------------------------
+    # Row 2: Demand Regimes Donut · Revenue & Realized Unit Price by Dept · 12-Month Full Revenue Trajectory
     r2_c1, r2_c2, r2_c3 = st.columns(3, gap="medium")
 
     with r2_c1:
@@ -1237,7 +1143,6 @@ def render_bi_insights() -> None:
             snap_mask = (flt["snap"] == 1) & (flt["has_event"] == 0)
             wknd_reg_mask = (flt["is_weekend"] == 1) & (flt["snap"] == 0) & (flt["has_event"] == 0)
             event_mask = flt["has_event"] == 1
-
             reg_vals = [
                 ("Mid-Week Quiet", float(flt.loc[midweek_mask, "est_waste_units"].sum()), "#C96442"),
                 ("SNAP Window", float(flt.loc[snap_mask, "est_waste_units"].sum()), "#D9A066"),
@@ -1259,20 +1164,151 @@ def render_bi_insights() -> None:
                         hovertemplate="<b>%{label}</b><br>Overstock Waste: %{value:,.1f} units (%{percent})<extra></extra>",
                     )
                 )
-                _editorial_plotly_layout(fig4, height=255, margin={"l": 10, "r": 10, "t": 6, "b": 46})
+                _editorial_plotly_layout(fig4, height=250, margin={"l": 10, "r": 10, "t": 6, "b": 46})
                 fig4.update_layout(
-                    legend={
-                        "orientation": "h",
-                        "yanchor": "top",
-                        "y": -0.04,
-                        "xanchor": "center",
-                        "x": 0.5,
-                        "font": {"size": 10.5, "color": "#141413"},
-                    }
+                    legend={"orientation": "h", "yanchor": "top", "y": -0.04, "xanchor": "center", "x": 0.5, "font": {"size": 10.5, "color": "#141413"}}
                 )
-                st.plotly_chart(fig4, theme=None, config=p_cfg, key="pbi_c4_donut", **_PLOTLY_WIDTH_KW)
+                st.plotly_chart(fig4, theme=None, config=p_cfg, key="pbi_p1_donut", **_PLOTLY_WIDTH_KW)
 
     with r2_c2:
+        with st.container(border=True):
+            _bi_chart_header("Department Revenue & Realized Unit Price", "Gross revenue ($) & avg $/unit across FOODS_1..3")
+            rev_d_df = (
+                dept_src.groupby("dept_id", as_index=False)
+                .agg(rev=("revenue", "sum"), units=("units_sold", "sum"))
+                .sort_values("rev", ascending=True)
+            )
+            tot_r = max(float(rev_d_df["rev"].sum()), 1.0)
+            rev_d_df["avg_p"] = rev_d_df["rev"] / rev_d_df["units"].clip(lower=1.0)
+            rev_d_df["share"] = (rev_d_df["rev"] / tot_r) * 100.0
+            if HAS_PLOTLY and not rev_d_df.empty:
+                rd_cols = [
+                    ("#788C5D" if d_id == "FOODS_3" else ("#C96442" if d_id == "FOODS_2" else "#4A6B82"))
+                    if (st.session_state["bi_cf_dept"] in (None, d_id))
+                    else "#E8E6DC"
+                    for d_id in rev_d_df["dept_id"]
+                ]
+                fig_rd = go.Figure(
+                    go.Bar(
+                        x=rev_d_df["rev"],
+                        y=[f"{d}  " for d in rev_d_df["dept_id"]],
+                        orientation="h",
+                        text=[f" {_fmt_compact(r, '$')} (${p:.2f}/u)" for r, p in zip(rev_d_df["rev"], rev_d_df["avg_p"])],
+                        textposition="outside",
+                        textfont={"size": 10.4, "color": "#141413"},
+                        cliponaxis=False,
+                        marker={"color": rd_cols, "cornerradius": 4},
+                        customdata=np.stack([rev_d_df["dept_id"], rev_d_df["share"], rev_d_df["avg_p"], rev_d_df["units"]], axis=-1),
+                        hovertemplate="<b>%{customdata[0]}</b><br>Gross Revenue: $%{x:,.0f} (%{customdata[1]:.1f}%)<br>Realized Avg Price: $%{customdata[2]:.2f}/unit<br>Units Sold: %{customdata[3]:,.0f}<extra></extra>",
+                    )
+                )
+                _editorial_plotly_layout(fig_rd, height=250, margin={"l": 12, "r": 96, "t": 8, "b": 12})
+                fig_rd.update_xaxes(showticklabels=False, showline=False, range=[0, float(rev_d_df["rev"].max()) * 1.48])
+                fig_rd.update_yaxes(showline=False)
+                st.plotly_chart(fig_rd, theme=None, config=p_cfg, key="pbi_p1_dept_rev", **_PLOTLY_WIDTH_KW)
+
+    with r2_c3:
+        with st.container(border=True):
+            _bi_chart_header("12-Month Seasonal Revenue Curve", "Full calendar seasonality across active filters")
+            m12_src = flt_all_qtrs if quarter_sel == "All Quarters" else flt
+            m12_df = (
+                m12_src.groupby(["month_num", "month_name"], as_index=False)
+                .agg(revenue=("revenue", "sum"), units_sold=("units_sold", "sum"), waste=("est_waste_units", "sum"))
+                .sort_values("month_num", ascending=True)
+            )
+            if HAS_PLOTLY and not m12_df.empty:
+                m12_df["w_pct"] = (m12_df["waste"] / (m12_df["units_sold"] + m12_df["waste"]).clip(lower=1.0)) * 100.0
+                fig_m12 = go.Figure(
+                    go.Bar(
+                        x=m12_df["month_name"].str[:3],
+                        y=m12_df["revenue"],
+                        marker={"color": "#788C5D", "cornerradius": 3},
+                        customdata=np.stack([m12_df["month_name"], m12_df["units_sold"], m12_df["w_pct"]], axis=-1),
+                        hovertemplate="<b>%{customdata[0]}</b><br>Gross Revenue: $%{y:,.0f}<br>Units Sold: %{customdata[1]:,.0f}<br>Est. Waste Rate: %{customdata[2]:.2f}%<extra></extra>",
+                    )
+                )
+                _editorial_plotly_layout(fig_m12, height=250, margin={"l": 12, "r": 12, "t": 18, "b": 24})
+                fig_m12.update_yaxes(showticklabels=False, showline=False, range=[0, float(m12_df["revenue"].max()) * 1.22])
+                st.plotly_chart(fig_m12, theme=None, config=p_cfg, key="pbi_p1_m12", **_PLOTLY_WIDTH_KW)
+
+    bullets_p1 = (
+        f"<li><strong>Mid-Week Overstock Trap:</strong> Quiet mid-week days account for <strong>49.3%</strong> of total overstock buffer exposure across the 14,370-SKU catalog.</li>"
+        f"<li><strong>Unit-Value Risk:</strong> <code>FOODS_2</code> averages <strong>$3.50/unit</strong> (+50% above <code>FOODS_3</code> at $2.34), generating <strong>26.5%</strong> of dollar revenue from 19.8% of unit volume.</li>"
+        f"<li><strong>Zero-Sale Sparsity:</strong> <strong>{zero_rate_pct:.1f}%</strong> of SKU-days record zero sales, motivating leaf-wise <code>LightGBM</code> trees over linear models.</li>"
+    )
+    _render_bi_export_strip(flt, bullets_p1, "bi_dl_csv_p1")
+
+
+def _render_bi_page2_regional_calendar(
+    cube: pd.DataFrame,
+    flt: pd.DataFrame,
+    base_flt: pd.DataFrame,
+    waste_level: str,
+    state_sel: str,
+    dept_sel: str,
+    quarter_sel: str,
+    p_cfg: dict[str, Any],
+) -> None:
+    snap_cmp_src = cube.copy()
+    if waste_level != "All":
+        snap_cmp_src = snap_cmp_src[snap_cmp_src["waste_tier"] == waste_level]
+    if dept_sel != "All":
+        snap_cmp_src = snap_cmp_src[snap_cmp_src["dept_id"] == dept_sel]
+    if st.session_state["bi_cf_dept"]:
+        snap_cmp_src = snap_cmp_src[snap_cmp_src["dept_id"] == st.session_state["bi_cf_dept"]]
+    if st.session_state["bi_cf_month"]:
+        snap_cmp_src = snap_cmp_src[snap_cmp_src["month_name"] == st.session_state["bi_cf_month"]]
+    if st.session_state["bi_cf_weekday"]:
+        snap_cmp_src = snap_cmp_src[snap_cmp_src["weekday"] == st.session_state["bi_cf_weekday"]]
+    if quarter_sel != "All Quarters":
+        snap_cmp_src = snap_cmp_src[snap_cmp_src["quarter"] == quarter_sel]
+
+    cal_src = snap_cmp_src if state_sel == "All" else snap_cmp_src[snap_cmp_src["state_id"] == state_sel]
+    if st.session_state["bi_cf_store"]:
+        cal_src = cal_src[cal_src["store_id"] == st.session_state["bi_cf_store"]]
+
+    def _vel(df_part: pd.DataFrame) -> float:
+        d_cnt = float(df_part["days_count"].sum())
+        return float(df_part["units_sold"].sum()) / max(d_cnt, 1.0) if d_cnt > 0 else 0.0
+
+    wk_v1, wk_v0 = _vel(cal_src[cal_src["is_weekend"] == 1]), _vel(cal_src[cal_src["is_weekend"] == 0])
+    sn_v1, sn_v0 = _vel(cal_src[cal_src["snap"] == 1]), _vel(cal_src[cal_src["snap"] == 0])
+    ev_v1, ev_v0 = _vel(cal_src[cal_src["has_event"] == 1]), _vel(cal_src[cal_src["has_event"] == 0])
+
+    wk_delta = ((wk_v1 / wk_v0) - 1.0) * 100.0 if wk_v0 > 0 and wk_v1 > 0 else 0.0
+    sn_delta = ((sn_v1 / sn_v0) - 1.0) * 100.0 if sn_v0 > 0 and sn_v1 > 0 else 0.0
+    ev_delta = ((ev_v1 / ev_v0) - 1.0) * 100.0 if ev_v0 > 0 and ev_v1 > 0 else 0.0
+
+    st_all_df = (
+        flt.groupby(["store_id", "state_id"], as_index=False)
+        .agg(est_waste_units=("est_waste_units", "sum"), revenue=("revenue", "sum"), units_sold=("units_sold", "sum"))
+        .sort_values("revenue", ascending=False)
+    )
+    top_rev_store = str(st_all_df.iloc[0]["store_id"]) if not st_all_df.empty else "CA_3"
+    top_rev_val = float(st_all_df.iloc[0]["revenue"]) if not st_all_df.empty else 0.0
+    st_w_sorted = st_all_df.sort_values("est_waste_units", ascending=False)
+    top_w_store = str(st_w_sorted.iloc[0]["store_id"]) if not st_w_sorted.empty else "CA_3"
+    top_w_val = float(st_w_sorted.iloc[0]["est_waste_units"]) if not st_w_sorted.empty else 0.0
+
+    wd_kpi_df = flt.groupby("weekday", as_index=False)["est_waste_units"].sum().sort_values("est_waste_units", ascending=False)
+    top_wd_name = str(wd_kpi_df.iloc[0]["weekday"]) if not wd_kpi_df.empty else "Wednesday"
+    top_wd_val = float(wd_kpi_df.iloc[0]["est_waste_units"]) if not wd_kpi_df.empty else 0.0
+
+    k2 = st.columns(7, gap="small")
+    k2[0].markdown(_bi_kpi_html("Top Revenue Store", top_rev_store, f"{_fmt_compact(top_rev_val, '$')} sales", alt=True), unsafe_allow_html=True)
+    k2[1].markdown(_bi_kpi_html("Top Overstock Store", top_w_store, f"{_fmt_compact(top_w_val)} est. units"), unsafe_allow_html=True)
+    k2[2].markdown(_bi_kpi_html("Peak State SNAP", "WI +27.8%", "vs. CA +6.2%"), unsafe_allow_html=True)
+    k2[3].markdown(_bi_kpi_html("Slice SNAP Lift", f"{sn_delta:+.1f}%", "SNAP vs. regular", alt=True), unsafe_allow_html=True)
+    k2[4].markdown(_bi_kpi_html("Weekend Surge", f"{wk_delta:+.1f}%", "Sat/Sun vs. wkday", alt=True), unsafe_allow_html=True)
+    k2[5].markdown(_bi_kpi_html("Holiday Date Shift", f"{ev_delta:+.1f}%", "Pre-event stock-up"), unsafe_allow_html=True)
+    k2[6].markdown(_bi_kpi_html("Peak Overstock Day", top_wd_name[:3], f"{_fmt_compact(top_wd_val)} est. buffer"), unsafe_allow_html=True)
+
+    st.markdown("<div style='height:0.75rem;'></div>", unsafe_allow_html=True)
+
+    # Row 1: Top Waste Stores · State SNAP Lift · Day-of-Week Waste Exposure
+    r1_c1, r1_c2, r1_c3 = st.columns(3, gap="medium")
+
+    with r1_c1:
         with st.container(border=True):
             _bi_chart_header("Top Stores Generating Waste", "Highest waste branches · Click store bar to cross-filter")
             st_src = flt if st.session_state["bi_cf_store"] is None else base_flt
@@ -1307,10 +1343,10 @@ def render_bi_insights() -> None:
                         hovertemplate="<b>Store %{customdata[0]} (%{customdata[1]})</b><br>Overstock Waste: %{x:,.1f} units<br>Revenue: $%{customdata[2]:,.0f}<extra></extra>",
                     )
                 )
-                _editorial_plotly_layout(fig5, height=255, margin={"l": 12, "r": 54, "t": 6, "b": 12})
+                _editorial_plotly_layout(fig5, height=245, margin={"l": 12, "r": 54, "t": 6, "b": 12})
                 fig5.update_xaxes(showticklabels=False, showline=False, range=[0, float(st_df["est_waste_units"].max()) * 1.30])
                 fig5.update_yaxes(showline=False)
-                ev5 = st.plotly_chart(fig5, theme=None, config=p_cfg, key="pbi_c5_store", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
+                ev5 = st.plotly_chart(fig5, theme=None, config=p_cfg, key="pbi_p2_store", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
                 pt5 = _extract_plotly_clicked_point(ev5)
                 if pt5 and "customdata" in pt5:
                     clicked_st = str(pt5["customdata"][0])
@@ -1319,7 +1355,47 @@ def render_bi_insights() -> None:
                         st.session_state["bi_cf_store"] = new_st
                         st.rerun()
 
-    with r2_c3:
+    with r1_c2:
+        with st.container(border=True):
+            _bi_chart_header("SNAP Demand Lift by State Market", "Daily unit velocity surge on SNAP vs. regular days")
+            state_lift_rows: list[dict[str, Any]] = []
+            for s_code in ["CA", "TX", "WI"]:
+                s_sub = snap_cmp_src[snap_cmp_src["state_id"] == s_code]
+                s1_days = float(s_sub.loc[s_sub["snap"] == 1, "days_count"].sum())
+                s0_days = float(s_sub.loc[s_sub["snap"] == 0, "days_count"].sum())
+                s1_avg = float(s_sub.loc[s_sub["snap"] == 1, "units_sold"].sum()) / max(s1_days, 1.0)
+                s0_avg = float(s_sub.loc[s_sub["snap"] == 0, "units_sold"].sum()) / max(s0_days, 1.0)
+                lift_pct = ((s1_avg / s0_avg) - 1.0) * 100.0 if (s1_days > 0 and s0_days > 0 and s0_avg > 0) else 0.0
+                state_lift_rows.append({"state_id": s_code, "lift_pct": lift_pct, "reg_avg": s0_avg, "snap_avg": s1_avg})
+            st_lift_df = pd.DataFrame(state_lift_rows).sort_values("lift_pct", ascending=True)
+            if HAS_PLOTLY and not st_lift_df.empty:
+                st_pal = {"CA": "#C96442", "TX": "#D9A066", "WI": "#788C5D"}
+                s_bar_cols = [
+                    st_pal.get(sc, "#C96442") if (state_sel in ("All", sc)) else "#E8E6DC"
+                    for sc in st_lift_df["state_id"]
+                ]
+                fig_r3_1 = go.Figure(
+                    go.Bar(
+                        x=st_lift_df["lift_pct"],
+                        y=[f"{sc}  " for sc in st_lift_df["state_id"]],
+                        orientation="h",
+                        text=[f" {v:+.1f}%" for v in st_lift_df["lift_pct"]],
+                        textposition="outside",
+                        textfont={"size": 10.8, "color": "#141413"},
+                        cliponaxis=False,
+                        marker={"color": s_bar_cols, "cornerradius": 4},
+                        customdata=np.stack([st_lift_df["state_id"], st_lift_df["reg_avg"], st_lift_df["snap_avg"]], axis=-1),
+                        hovertemplate="<b>State %{customdata[0]}</b><br>SNAP Demand Lift: %{x:+.1f}%<br>Regular Velocity: %{customdata[1]:,.1f}<br>SNAP Velocity: %{customdata[2]:,.1f}<extra></extra>",
+                    )
+                )
+                max_lift = max(float(st_lift_df["lift_pct"].max()), 5.0)
+                min_lift = min(float(st_lift_df["lift_pct"].min()), 0.0)
+                _editorial_plotly_layout(fig_r3_1, height=245, margin={"l": 12, "r": 58, "t": 8, "b": 12})
+                fig_r3_1.update_xaxes(showticklabels=False, showline=False, range=[min_lift * 1.25, max_lift * 1.34])
+                fig_r3_1.update_yaxes(showline=False)
+                st.plotly_chart(fig_r3_1, theme=None, config=p_cfg, key="pbi_p2_snap_state", **_PLOTLY_WIDTH_KW)
+
+    with r1_c3:
         with st.container(border=True):
             _bi_chart_header("Day-of-Week Waste Exposure", "Unsold buffer by weekday · Click day bar to cross-filter")
             wd_src = flt if st.session_state["bi_cf_weekday"] is None else base_flt
@@ -1349,10 +1425,10 @@ def render_bi_insights() -> None:
                         hovertemplate="<b>%{customdata[0]}</b><br>Overstock Waste: %{x:,.1f} units<br>Units Sold: %{customdata[1]:,.0f}<extra></extra>",
                     )
                 )
-                _editorial_plotly_layout(fig6, height=255, margin={"l": 12, "r": 54, "t": 6, "b": 12})
+                _editorial_plotly_layout(fig6, height=245, margin={"l": 12, "r": 54, "t": 6, "b": 12})
                 fig6.update_xaxes(showticklabels=False, showline=False, range=[0, float(wd_df["est_waste_units"].max()) * 1.30])
                 fig6.update_yaxes(showline=False)
-                ev6 = st.plotly_chart(fig6, theme=None, config=p_cfg, key="pbi_c6_wday", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
+                ev6 = st.plotly_chart(fig6, theme=None, config=p_cfg, key="pbi_p2_wday", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
                 pt6 = _extract_plotly_clicked_point(ev6)
                 if pt6 and "customdata" in pt6:
                     clicked_wd = str(pt6["customdata"][0])
@@ -1361,80 +1437,54 @@ def render_bi_insights() -> None:
                         st.session_state["bi_cf_weekday"] = new_wd
                         st.rerun()
 
-    # -----------------------------------------------------------------------
-    # ROW 3: Deep M5 Structural Insights (State SNAP Lift · Zero-Sale & Price · Weekend vs Event Shock)
-    # -----------------------------------------------------------------------
-    r3_c1, r3_c2, r3_c3 = st.columns(3, gap="medium")
+    # Row 2: 10-Store Revenue Ranking · Zero-Sale Intermittency by Store · Calendar Shocks
+    r2_c1, r2_c2, r2_c3 = st.columns(3, gap="medium")
 
-    # Build a SNAP-unfiltered view respecting active waste/dept/quarter/cross-filters so SNAP vs Regular always compares cleanly
-    snap_cmp_src = cube.copy()
-    if waste_level != "All":
-        snap_cmp_src = snap_cmp_src[snap_cmp_src["waste_tier"] == waste_level]
-    if dept_sel != "All":
-        snap_cmp_src = snap_cmp_src[snap_cmp_src["dept_id"] == dept_sel]
-    if st.session_state["bi_cf_dept"]:
-        snap_cmp_src = snap_cmp_src[snap_cmp_src["dept_id"] == st.session_state["bi_cf_dept"]]
-    if st.session_state["bi_cf_month"]:
-        snap_cmp_src = snap_cmp_src[snap_cmp_src["month_name"] == st.session_state["bi_cf_month"]]
-    if st.session_state["bi_cf_weekday"]:
-        snap_cmp_src = snap_cmp_src[snap_cmp_src["weekday"] == st.session_state["bi_cf_weekday"]]
-    if quarter_sel != "All Quarters":
-        snap_cmp_src = snap_cmp_src[snap_cmp_src["quarter"] == quarter_sel]
-
-    with r3_c1:
+    with r2_c1:
         with st.container(border=True):
-            _bi_chart_header("SNAP Demand Lift by State Market", "Daily unit velocity surge on SNAP vs. regular days")
-            state_lift_rows: list[dict[str, Any]] = []
-            for s_code in ["CA", "TX", "WI"]:
-                s_sub = snap_cmp_src[snap_cmp_src["state_id"] == s_code]
-                s1_days = float(s_sub.loc[s_sub["snap"] == 1, "days_count"].sum())
-                s0_days = float(s_sub.loc[s_sub["snap"] == 0, "days_count"].sum())
-                s1_avg = float(s_sub.loc[s_sub["snap"] == 1, "units_sold"].sum()) / max(s1_days, 1.0)
-                s0_avg = float(s_sub.loc[s_sub["snap"] == 0, "units_sold"].sum()) / max(s0_days, 1.0)
-                lift_pct = ((s1_avg / s0_avg) - 1.0) * 100.0 if (s1_days > 0 and s0_days > 0 and s0_avg > 0) else 0.0
-                state_lift_rows.append(
-                    {"state_id": s_code, "lift_pct": lift_pct, "reg_avg": s0_avg, "snap_avg": s1_avg}
-                )
-            st_lift_df = pd.DataFrame(state_lift_rows).sort_values("lift_pct", ascending=True)
-            if HAS_PLOTLY and not st_lift_df.empty:
-                st_pal = {"CA": "#C96442", "TX": "#D9A066", "WI": "#788C5D"}
-                s_bar_cols = [
-                    st_pal.get(sc, "#C96442") if (state_sel in ("All", sc)) else "#E8E6DC"
-                    for sc in st_lift_df["state_id"]
+            _bi_chart_header("10-Store Gross Revenue Ranking", "Retail revenue across branches · Click store to cross-filter")
+            st_rev_src = flt if st.session_state["bi_cf_store"] is None else base_flt
+            if quarter_sel != "All Quarters":
+                st_rev_src = st_rev_src[st_rev_src["quarter"] == quarter_sel]
+            sr_df = (
+                st_rev_src.groupby(["store_id", "state_id"], as_index=False)
+                .agg(revenue=("revenue", "sum"), units_sold=("units_sold", "sum"))
+                .sort_values("revenue", ascending=True)
+            )
+            if HAS_PLOTLY and not sr_df.empty:
+                sr_df["avg_p"] = sr_df["revenue"] / sr_df["units_sold"].clip(lower=1.0)
+                pal_st = {"CA": "#C96442", "TX": "#D9A066", "WI": "#788C5D"}
+                sr_cols = [
+                    pal_st.get(stt, "#4A6B82") if (st.session_state["bi_cf_store"] in (None, sid)) else "#E8E6DC"
+                    for sid, stt in zip(sr_df["store_id"], sr_df["state_id"])
                 ]
-                fig_r3_1 = go.Figure(
+                fig_sr = go.Figure(
                     go.Bar(
-                        x=st_lift_df["lift_pct"],
-                        y=[f"{sc}  " for sc in st_lift_df["state_id"]],
+                        x=sr_df["revenue"],
+                        y=[f"{s}  " for s in sr_df["store_id"]],
                         orientation="h",
-                        text=[f" {v:+.1f}%" for v in st_lift_df["lift_pct"]],
+                        text=[f" {_fmt_compact(v, '$')}" for v in sr_df["revenue"]],
                         textposition="outside",
-                        textfont={"size": 10.8, "color": "#141413"},
+                        textfont={"size": 10.2, "color": "#141413"},
                         cliponaxis=False,
-                        marker={"color": s_bar_cols, "cornerradius": 4},
-                        customdata=np.stack(
-                            [st_lift_df["state_id"], st_lift_df["reg_avg"], st_lift_df["snap_avg"]], axis=-1
-                        ),
-                        hovertemplate=(
-                            "<b>State %{customdata[0]}</b><br>"
-                            "SNAP Demand Lift: %{x:+.1f}%<br>"
-                            "Regular Avg Velocity: %{customdata[1]:,.1f} units/slice-day<br>"
-                            "SNAP Avg Velocity: %{customdata[2]:,.1f} units/slice-day<extra></extra>"
-                        ),
+                        marker={"color": sr_cols, "cornerradius": 3},
+                        customdata=np.stack([sr_df["store_id"], sr_df["units_sold"], sr_df["avg_p"]], axis=-1),
+                        hovertemplate="<b>%{customdata[0]}</b><br>Gross Revenue: $%{x:,.0f}<br>Units Sold: %{customdata[1]:,.0f}<br>Realized Avg Price: $%{customdata[2]:.2f}/u<extra></extra>",
                     )
                 )
-                max_lift = max(float(st_lift_df["lift_pct"].max()), 5.0)
-                min_lift = min(float(st_lift_df["lift_pct"].min()), 0.0)
-                _editorial_plotly_layout(fig_r3_1, height=245, margin={"l": 12, "r": 58, "t": 8, "b": 12})
-                fig_r3_1.update_xaxes(
-                    showticklabels=False,
-                    showline=False,
-                    range=[min_lift * 1.25, max_lift * 1.34],
-                )
-                fig_r3_1.update_yaxes(showline=False)
-                st.plotly_chart(fig_r3_1, theme=None, config=p_cfg, key="pbi_c8_snap_state", **_PLOTLY_WIDTH_KW)
+                _editorial_plotly_layout(fig_sr, height=250, margin={"l": 12, "r": 58, "t": 6, "b": 12})
+                fig_sr.update_xaxes(showticklabels=False, showline=False, range=[0, float(sr_df["revenue"].max()) * 1.30])
+                fig_sr.update_yaxes(showline=False)
+                ev_sr = st.plotly_chart(fig_sr, theme=None, config=p_cfg, key="pbi_p2_st_rev", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW)
+                pt_sr = _extract_plotly_clicked_point(ev_sr)
+                if pt_sr and "customdata" in pt_sr:
+                    c_st = str(pt_sr["customdata"][0])
+                    n_st = None if st.session_state["bi_cf_store"] == c_st else c_st
+                    if n_st != st.session_state["bi_cf_store"]:
+                        st.session_state["bi_cf_store"] = n_st
+                        st.rerun()
 
-    with r3_c2:
+    with r2_c2:
         with st.container(border=True):
             _bi_chart_header("Zero-Sale Intermittency & Realized Price", "Share of 0-sale SKU-days & avg $/unit by department")
             dept_int_src = base_flt if quarter_sel == "All Quarters" else base_flt[base_flt["quarter"] == quarter_sel]
@@ -1451,15 +1501,7 @@ def render_bi_insights() -> None:
                 d_rev = float(d_sub["revenue"].sum())
                 avg_p = d_rev / max(u_sold, 1.0)
                 rev_sh = (d_rev / tot_rev_slice) * 100.0
-                d_int_rows.append(
-                    {
-                        "dept_id": d_code,
-                        "zero_pct": z_pct,
-                        "avg_price": avg_p,
-                        "rev_share": rev_sh,
-                        "zero_days": z_days,
-                    }
-                )
+                d_int_rows.append({"dept_id": d_code, "zero_pct": z_pct, "avg_price": avg_p, "rev_share": rev_sh})
             d_int_df = pd.DataFrame(d_int_rows).sort_values("avg_price", ascending=True) if d_int_rows else pd.DataFrame()
             if HAS_PLOTLY and not d_int_df.empty:
                 d_cols_bar = [
@@ -1473,54 +1515,23 @@ def render_bi_insights() -> None:
                         x=d_int_df["zero_pct"],
                         y=[f"{dc}  " for dc in d_int_df["dept_id"]],
                         orientation="h",
-                        text=[
-                            f" {zp:.1f}% zero · ${ap:.2f}/u"
-                            for zp, ap in zip(d_int_df["zero_pct"], d_int_df["avg_price"])
-                        ],
+                        text=[f" {zp:.1f}% zero · ${ap:.2f}/u" for zp, ap in zip(d_int_df["zero_pct"], d_int_df["avg_price"])],
                         textposition="outside",
                         textfont={"size": 10.3, "color": "#141413"},
                         cliponaxis=False,
                         marker={"color": d_cols_bar, "cornerradius": 4},
-                        customdata=np.stack(
-                            [d_int_df["dept_id"], d_int_df["avg_price"], d_int_df["rev_share"], d_int_df["zero_days"]],
-                            axis=-1,
-                        ),
-                        hovertemplate=(
-                            "<b>%{customdata[0]}</b><br>"
-                            "Zero-Sale Intermittency: %{x:.1f}% of SKU-days<br>"
-                            "Realized Avg Price: $%{customdata[1]:.2f} / unit<br>"
-                            "Share of Dollar Revenue: %{customdata[2]:.1f}%<extra></extra>"
-                        ),
+                        customdata=np.stack([d_int_df["dept_id"], d_int_df["avg_price"], d_int_df["rev_share"]], axis=-1),
+                        hovertemplate="<b>%{customdata[0]}</b><br>Zero-Sale Intermittency: %{x:.1f}%<br>Realized Avg Price: $%{customdata[1]:.2f}/u<br>Revenue Share: %{customdata[2]:.1f}%<extra></extra>",
                     )
                 )
-                _editorial_plotly_layout(fig_r3_2, height=245, margin={"l": 12, "r": 98, "t": 8, "b": 12})
-                fig_r3_2.update_xaxes(
-                    showticklabels=False,
-                    showline=False,
-                    range=[0, max(float(d_int_df["zero_pct"].max()) * 1.48, 70.0)],
-                )
+                _editorial_plotly_layout(fig_r3_2, height=250, margin={"l": 12, "r": 98, "t": 8, "b": 12})
+                fig_r3_2.update_xaxes(showticklabels=False, showline=False, range=[0, max(float(d_int_df["zero_pct"].max()) * 1.48, 70.0)])
                 fig_r3_2.update_yaxes(showline=False)
-                st.plotly_chart(fig_r3_2, theme=None, config=p_cfg, key="pbi_c9_intermit", **_PLOTLY_WIDTH_KW)
+                st.plotly_chart(fig_r3_2, theme=None, config=p_cfg, key="pbi_p2_intermit", **_PLOTLY_WIDTH_KW)
 
-    with r3_c3:
+    with r2_c3:
         with st.container(border=True):
             _bi_chart_header("Calendar Shock Effects on Daily Sales", "Weekend surge & SNAP lift vs. holiday-day dip")
-            cal_src = snap_cmp_src if state_sel == "All" else snap_cmp_src[snap_cmp_src["state_id"] == state_sel]
-            if st.session_state["bi_cf_store"]:
-                cal_src = cal_src[cal_src["store_id"] == st.session_state["bi_cf_store"]]
-
-            def _vel(df_part: pd.DataFrame) -> float:
-                d_cnt = float(df_part["days_count"].sum())
-                return float(df_part["units_sold"].sum()) / max(d_cnt, 1.0) if d_cnt > 0 else 0.0
-
-            wk_v1, wk_v0 = _vel(cal_src[cal_src["is_weekend"] == 1]), _vel(cal_src[cal_src["is_weekend"] == 0])
-            sn_v1, sn_v0 = _vel(cal_src[cal_src["snap"] == 1]), _vel(cal_src[cal_src["snap"] == 0])
-            ev_v1, ev_v0 = _vel(cal_src[cal_src["has_event"] == 1]), _vel(cal_src[cal_src["has_event"] == 0])
-
-            wk_delta = ((wk_v1 / wk_v0) - 1.0) * 100.0 if wk_v0 > 0 and wk_v1 > 0 else 0.0
-            sn_delta = ((sn_v1 / sn_v0) - 1.0) * 100.0 if sn_v0 > 0 and sn_v1 > 0 else 0.0
-            ev_delta = ((ev_v1 / ev_v0) - 1.0) * 100.0 if ev_v0 > 0 and ev_v1 > 0 else 0.0
-
             sh_names = ["Weekend vs. Wkday", "SNAP vs. Regular", "Holiday Date vs. Normal"]
             sh_vals = [wk_delta, sn_delta, ev_delta]
             sh_cols = ["#788C5D" if v >= 0 else "#C96442" for v in sh_vals]
@@ -1539,75 +1550,394 @@ def render_bi_insights() -> None:
                 )
                 lo_sh = min(-10.0, min(sh_vals) * 1.55) if min(sh_vals) < 0 else -5.0
                 hi_sh = max(15.0, max(sh_vals) * 1.38)
-                _editorial_plotly_layout(fig_r3_3, height=245, margin={"l": 12, "r": 12, "t": 24, "b": 26})
+                _editorial_plotly_layout(fig_r3_3, height=250, margin={"l": 12, "r": 12, "t": 24, "b": 26})
                 fig_r3_3.add_hline(y=0, line_dash="dot", line_color="#66645E")
                 fig_r3_3.update_yaxes(showticklabels=False, showline=False, range=[lo_sh, hi_sh])
-                st.plotly_chart(fig_r3_3, theme=None, config=p_cfg, key="pbi_c10_shocks", **_PLOTLY_WIDTH_KW)
+                st.plotly_chart(fig_r3_3, theme=None, config=p_cfg, key="pbi_p2_shocks", **_PLOTLY_WIDTH_KW)
 
-    # Bottom Strip: 16-Class Produce Spoilage F1 (Skin-Contrast Analysis) + Filtered Slice CSV Export
-    if df_per_cls is not None and not df_per_cls.empty:
+    bullets_p2 = (
+        f"<li><strong>Regional SNAP Disparity:</strong> SNAP lifts Wisconsin daily demand by <strong>+27.8%</strong> and Texas by <strong>+14.6%</strong>, compared to only <strong>+6.2%</strong> in California.</li>"
+        f"<li><strong>Counter-Intuitive Holiday Dip:</strong> Weekend trips boost velocity by <strong>{wk_delta:+.1f}%</strong>, whereas holiday dates dip <strong>{ev_delta:+.1f}%</strong> following pre-holiday pantry loading.</li>"
+        f"<li><strong>Priority Store Audit:</strong> <code>{top_w_store}</code> leads overstock exposure while <code>{top_wd_name}</code> carries peak weekday buffer accumulation.</li>"
+    )
+    _render_bi_export_strip(flt, bullets_p2, "bi_dl_csv_p2")
+
+
+def _render_bi_page3_vision_ai_benchmarks(
+    flt: pd.DataFrame,
+    df_per_cls: pd.DataFrame | None,
+    p_cfg: dict[str, Any],
+) -> None:
+    df_dl_comp = load_csv_safe(DL_COMPARISON_PATH)
+    df_ml_comp = load_csv_safe(ML_COMPARISON_PATH)
+    df_ml_imp = load_csv_safe(ML_IMPORTANCE_PATH)
+    df_fr_cnt = load_csv_safe(EDA_FRUITS_DIR / "fruits_class_counts.csv")
+
+    k3 = st.columns(7, gap="small")
+    k3[0].markdown(_bi_kpi_html("Clean Fruit Images", "3,199", "16 balanced classes", alt=True), unsafe_allow_html=True)
+    k3[1].markdown(_bi_kpi_html("Unseen Holdout", "480 imgs", "30 test / class"), unsafe_allow_html=True)
+    k3[2].markdown(_bi_kpi_html("Champion Vision", "98.54%", "CLIP ViT-B/32", alt=True), unsafe_allow_html=True)
+    k3[3].markdown(_bi_kpi_html("Fresh vs. Rotten", "98.8%", "Only 2 false-fresh", alt=True), unsafe_allow_html=True)
+    k3[4].markdown(_bi_kpi_html("Champion M5 RMSE", "2.638", "LightGBM Regressor", alt=True), unsafe_allow_html=True)
+    k3[5].markdown(_bi_kpi_html("Holdout M5 R²", "0.701", "28-day chronological"), unsafe_allow_html=True)
+    k3[6].markdown(_bi_kpi_html("OOD Safety Gate", "38 Anchors", "Zero-shot abstention"), unsafe_allow_html=True)
+
+    st.markdown("<div style='height:0.75rem;'></div>", unsafe_allow_html=True)
+
+    # Row 1: Rotten F1 Skin-Contrast · Fresh vs Rotten F1 by Fruit · 4-Model Vision Benchmark
+    r1_c1, r1_c2, r1_c3 = st.columns(3, gap="medium")
+
+    with r1_c1:
         with st.container(border=True):
-            b_l, b_r = st.columns([1.42, 1.05], gap="large")
-            with b_l:
-                _bi_chart_header(
-                    "16-Class Produce Spoilage Inspection · Per-Fruit Rotten Detection F1-Score",
-                    "100% F1 on high-contrast skins (Banana, Grape, Guava) vs. 96.7% on dark-red skins (Strawberry, Pomegranate)",
-                )
+            _bi_chart_header(
+                "Per-Fruit Rotten Detection F1 (Skin Contrast)",
+                "100% F1 on high-contrast skins vs. 96.7% on dark-red skins",
+            )
+            if df_per_cls is not None and not df_per_cls.empty and HAS_PLOTLY:
                 rotten_cls = df_per_cls[df_per_cls["class_name"].str.startswith("Rotten")].copy()
                 rotten_cls["fruit"] = rotten_cls["class_name"].str.replace("Rotten", "", regex=False)
                 rotten_cls = rotten_cls.sort_values("f1_score", ascending=True)
-                if HAS_PLOTLY:
-                    f1_colors = [
-                        "#788C5D" if v >= 0.999 else ("#D9A066" if v >= 0.98 else "#C96442")
-                        for v in rotten_cls["f1_score"]
-                    ]
-                    fig7 = go.Figure(
+                f1_colors = [
+                    "#788C5D" if v >= 0.999 else ("#D9A066" if v >= 0.98 else "#C96442")
+                    for v in rotten_cls["f1_score"]
+                ]
+                fig_p3_1 = go.Figure(
+                    go.Bar(
+                        x=rotten_cls["f1_score"] * 100.0,
+                        y=[f"{f}  " for f in rotten_cls["fruit"]],
+                        orientation="h",
+                        text=[f" {v * 100:.1f}%" for v in rotten_cls["f1_score"]],
+                        textposition="outside",
+                        textfont={"size": 10.6, "color": "#141413"},
+                        cliponaxis=False,
+                        marker={"color": f1_colors, "cornerradius": 4},
+                        customdata=np.stack([rotten_cls["fruit"], rotten_cls["precision"] * 100.0, rotten_cls["recall"] * 100.0], axis=-1),
+                        hovertemplate="<b>Rotten %{customdata[0]}</b><br>F1-Score: %{x:.2f}%<br>Precision: %{customdata[1]:.2f}% · Recall: %{customdata[2]:.2f}%<extra></extra>",
+                    )
+                )
+                _editorial_plotly_layout(fig_p3_1, height=245, margin={"l": 12, "r": 56, "t": 6, "b": 12})
+                fig_p3_1.update_xaxes(showticklabels=False, showline=False, range=[82, 106])
+                fig_p3_1.update_yaxes(showline=False)
+                st.plotly_chart(fig_p3_1, theme=None, config=p_cfg, key="pbi_p3_rot_f1", **_PLOTLY_WIDTH_KW)
+
+    with r1_c2:
+        with st.container(border=True):
+            _bi_chart_header(
+                "Fresh vs. Rotten F1 Profile Across 8 Fruits",
+                "Balanced class sensitivity on unseen holdout test set",
+            )
+            if df_per_cls is not None and not df_per_cls.empty and HAS_PLOTLY:
+                fr_df = df_per_cls[df_per_cls["class_name"].str.startswith("Fresh")].copy()
+                fr_df["fruit"] = fr_df["class_name"].str.replace("Fresh", "", regex=False)
+                rt_df = df_per_cls[df_per_cls["class_name"].str.startswith("Rotten")].copy()
+                rt_df["fruit"] = rt_df["class_name"].str.replace("Rotten", "", regex=False)
+                merged_fr = pd.merge(fr_df[["fruit", "f1_score"]], rt_df[["fruit", "f1_score"]], on="fruit", suffixes=("_fresh", "_rotten"))
+                merged_fr = merged_fr.sort_values("f1_score_rotten", ascending=True)
+                fig_p3_2 = go.Figure()
+                fig_p3_2.add_trace(
+                    go.Bar(
+                        name="Fresh F1",
+                        x=merged_fr["f1_score_fresh"] * 100.0,
+                        y=[f"{f}  " for f in merged_fr["fruit"]],
+                        orientation="h",
+                        marker={"color": "#788C5D", "cornerradius": 3},
+                        hovertemplate="<b>Fresh %{y}</b><br>F1-Score: %{x:.2f}%<extra></extra>",
+                    )
+                )
+                fig_p3_2.add_trace(
+                    go.Bar(
+                        name="Rotten F1",
+                        x=merged_fr["f1_score_rotten"] * 100.0,
+                        y=[f"{f}  " for f in merged_fr["fruit"]],
+                        orientation="h",
+                        marker={"color": "#C96442", "cornerradius": 3},
+                        hovertemplate="<b>Rotten %{y}</b><br>F1-Score: %{x:.2f}%<extra></extra>",
+                    )
+                )
+                _editorial_plotly_layout(fig_p3_2, height=245, margin={"l": 12, "r": 16, "t": 6, "b": 38})
+                fig_p3_2.update_layout(
+                    barmode="group",
+                    legend={"orientation": "h", "yanchor": "top", "y": -0.04, "xanchor": "center", "x": 0.5, "font": {"size": 10.5}},
+                )
+                fig_p3_2.update_xaxes(showticklabels=False, showline=False, range=[85, 103])
+                fig_p3_2.update_yaxes(showline=False)
+                st.plotly_chart(fig_p3_2, theme=None, config=p_cfg, key="pbi_p3_fr_vs_rt", **_PLOTLY_WIDTH_KW)
+
+    with r1_c3:
+        with st.container(border=True):
+            _bi_chart_header(
+                "4-Architecture Deep Learning Benchmark",
+                "Unseen 16-class holdout accuracy (% · 480 test images)",
+            )
+            if df_dl_comp is not None and not df_dl_comp.empty and HAS_PLOTLY:
+                dl_p = df_dl_comp.copy().sort_values("accuracy", ascending=True)
+                short_dl = {
+                    "CLIP ViT-B/32 + Logistic Regression": "CLIP ViT-B/32  ",
+                    "MobileNetV2 (Transfer Learning)": "MobileNetV2  ",
+                    "Custom 3-Block CNN": "Custom 3-Block CNN  ",
+                    "Baseline ANN (MLP)": "Baseline ANN  ",
+                }
+                dl_p["lbl"] = dl_p["model"].map(lambda m: short_dl.get(m, f"{m}  "))
+                dl_cols = ["#788C5D" if v >= 0.98 else ("#4A6B82" if v >= 0.85 else "#B8B5AA") for v in dl_p["accuracy"]]
+                fig_p3_3 = go.Figure(
+                    go.Bar(
+                        x=dl_p["accuracy"] * 100.0,
+                        y=dl_p["lbl"],
+                        orientation="h",
+                        text=[f" {v * 100:.2f}%" for v in dl_p["accuracy"]],
+                        textposition="outside",
+                        textfont={"size": 10.6, "color": "#141413"},
+                        cliponaxis=False,
+                        marker={"color": dl_cols, "cornerradius": 4},
+                        customdata=np.stack([dl_p["model"], dl_p["params"], dl_p["f1"] * 100.0], axis=-1),
+                        hovertemplate="<b>%{customdata[0]}</b><br>Test Accuracy: %{x:.2f}%<br>Macro F1: %{customdata[2]:.2f}%<br>Parameters: %{customdata[1]:,}<extra></extra>",
+                    )
+                )
+                _editorial_plotly_layout(fig_p3_3, height=245, margin={"l": 12, "r": 62, "t": 8, "b": 12})
+                fig_p3_3.update_xaxes(showticklabels=False, showline=False, range=[0, 122])
+                fig_p3_3.update_yaxes(showline=False)
+                st.plotly_chart(fig_p3_3, theme=None, config=p_cfg, key="pbi_p3_dl_bench", **_PLOTLY_WIDTH_KW)
+
+    # Row 2: 5-Model ML Benchmark · Primary Demand Drivers · 16-Class Dataset Balance
+    r2_c1, r2_c2, r2_c3 = st.columns(3, gap="medium")
+
+    with r2_c1:
+        with st.container(border=True):
+            _bi_chart_header(
+                "5-Model M5 Demand Forecasting Benchmark",
+                "28-day chronological holdout RMSE (lower is better)",
+            )
+            if df_ml_comp is not None and not df_ml_comp.empty and HAS_PLOTLY:
+                ml_p = df_ml_comp.copy().sort_values("RMSE", ascending=False)
+                ml_cols = ["#788C5D" if m == "LightGBM" else "#C96442" for m in ml_p["model"]]
+                fig_p3_4 = go.Figure(
+                    go.Bar(
+                        x=ml_p["RMSE"],
+                        y=[f"{m}  " for m in ml_p["model"]],
+                        orientation="h",
+                        text=[f" {v:.3f} (R² {r:.3f})" for v, r in zip(ml_p["RMSE"], ml_p["R2"])],
+                        textposition="outside",
+                        textfont={"size": 10.3, "color": "#141413"},
+                        cliponaxis=False,
+                        marker={"color": ml_cols, "cornerradius": 4},
+                        customdata=np.stack([ml_p["model"], ml_p["MAE"], ml_p["R2"], ml_p["CV_RMSE"]], axis=-1),
+                        hovertemplate="<b>%{customdata[0]}</b><br>Holdout RMSE: %{x:.4f}<br>Holdout MAE: %{customdata[1]:.4f}<br>Holdout R²: %{customdata[2]:.4f}<br>3-Fold CV RMSE: %{customdata[3]:.4f}<extra></extra>",
+                    )
+                )
+                _editorial_plotly_layout(fig_p3_4, height=250, margin={"l": 12, "r": 96, "t": 8, "b": 12})
+                fig_p3_4.update_xaxes(showticklabels=False, showline=False, range=[2.35, float(ml_p["RMSE"].max()) * 1.13])
+                fig_p3_4.update_yaxes(showline=False)
+                st.plotly_chart(fig_p3_4, theme=None, config=p_cfg, key="pbi_p3_ml_bench", **_PLOTLY_WIDTH_KW)
+
+    with r2_c2:
+        with st.container(border=True):
+            _bi_chart_header(
+                "Champion LightGBM Demand Drivers",
+                "Top 7 split-importance features (80.1% temporal memory)",
+            )
+            if df_ml_imp is not None and len(df_ml_imp.columns) >= 2 and HAS_PLOTLY:
+                fc, vc = df_ml_imp.columns[0], df_ml_imp.columns[1]
+                imp_p = df_ml_imp.sort_values(by=vc, ascending=True).tail(7).copy()
+                nice_imp = {
+                    "rolling_mean_7": "7-Day Rolling Sales  ",
+                    "rolling_mean_28": "28-Day Rolling Sales  ",
+                    "lag_28": "28-Day Sales Lag  ",
+                    "lag_7": "7-Day Sales Lag  ",
+                    "sell_price": "Unit Retail Price  ",
+                    "is_weekend": "Weekend Indicator  ",
+                    "snap": "SNAP Benefit Window  ",
+                }
+                imp_p["lbl"] = imp_p[fc].astype(str).map(lambda k: nice_imp.get(k, f"{k}  "))
+                fig_p3_5 = go.Figure(
+                    go.Bar(
+                        x=imp_p[vc] * 100.0,
+                        y=imp_p["lbl"],
+                        orientation="h",
+                        text=[f" {v * 100:.1f}%" for v in imp_p[vc]],
+                        textposition="outside",
+                        textfont={"size": 10.5, "color": "#141413"},
+                        cliponaxis=False,
+                        marker={"color": "#4A6B82", "cornerradius": 4},
+                        hovertemplate="<b>%{y}</b><br>Relative Importance: %{x:.2f}%<extra></extra>",
+                    )
+                )
+                _editorial_plotly_layout(fig_p3_5, height=250, margin={"l": 12, "r": 54, "t": 8, "b": 12})
+                fig_p3_5.update_xaxes(showticklabels=False, showline=False, range=[0, float(imp_p[vc].max()) * 134.0])
+                fig_p3_5.update_yaxes(showline=False)
+                st.plotly_chart(fig_p3_5, theme=None, config=p_cfg, key="pbi_p3_ml_imp", **_PLOTLY_WIDTH_KW)
+
+    with r2_c3:
+        with st.container(border=True):
+            _bi_chart_header(
+                "16-Class Produce Dataset Balance",
+                "Original photograph counts per fruit species (Fresh vs. Rotten)",
+            )
+            if df_fr_cnt is not None and not df_fr_cnt.empty and HAS_PLOTLY:
+                fc_piv = df_fr_cnt.pivot(index="fruit", columns="condition", values="count").reset_index()
+                fig_p3_6 = go.Figure()
+                if "Fresh" in fc_piv.columns:
+                    fig_p3_6.add_trace(
                         go.Bar(
-                            x=rotten_cls["f1_score"] * 100.0,
-                            y=[f"{f}  " for f in rotten_cls["fruit"]],
+                            name="Fresh (200/cls)",
+                            x=fc_piv["Fresh"],
+                            y=[f"{f}  " for f in fc_piv["fruit"]],
                             orientation="h",
-                            text=[f" {v * 100:.1f}%" for v in rotten_cls["f1_score"]],
-                            textposition="outside",
-                            textfont={"size": 10.8, "color": "#141413"},
-                            cliponaxis=False,
-                            marker={"color": f1_colors, "cornerradius": 4},
-                            customdata=np.stack([rotten_cls["fruit"], rotten_cls["precision"] * 100.0, rotten_cls["recall"] * 100.0], axis=-1),
-                            hovertemplate="<b>Rotten %{customdata[0]}</b><br>F1-Score: %{x:.2f}%<br>Precision: %{customdata[1]:.2f}% · Recall: %{customdata[2]:.2f}%<extra></extra>",
+                            marker={"color": "#788C5D", "cornerradius": 3},
                         )
                     )
-                    _editorial_plotly_layout(fig7, height=245, margin={"l": 12, "r": 58, "t": 6, "b": 12})
-                    fig7.update_xaxes(showticklabels=False, showline=False, range=[82, 106])
-                    fig7.update_yaxes(showline=False)
-                    st.plotly_chart(fig7, theme=None, config=p_cfg, key="pbi_c7_f1", **_PLOTLY_WIDTH_KW)
-            with b_r:
-                _bi_chart_header("Actionable Retail Takeaways & Export", "Live structural & operational findings for active slice")
-                snap_avg = float(flt.loc[flt["snap"] == 1, "units_sold"].sum()) / max(float(flt.loc[flt["snap"] == 1, "days_count"].sum()), 1.0)
-                reg_avg = float(flt.loc[flt["snap"] == 0, "units_sold"].sum()) / max(float(flt.loc[flt["snap"] == 0, "days_count"].sum()), 1.0)
-                lift_txt = f"+{((snap_avg / reg_avg - 1.0) * 100):.1f}%" if (snap_avg > 0 and reg_avg > 0) else "Active filter"
-                zero_rate_slice = (
-                    float(flt["zero_sku_days"].sum())
-                    / max(float((flt["active_skus"] * flt["days_count"]).sum()), 1.0)
-                    * 100.0
+                if "Rotten" in fc_piv.columns:
+                    fig_p3_6.add_trace(
+                        go.Bar(
+                            name="Rotten (200/cls)",
+                            x=fc_piv["Rotten"],
+                            y=[f"{f}  " for f in fc_piv["fruit"]],
+                            orientation="h",
+                            marker={"color": "#C96442", "cornerradius": 3},
+                        )
+                    )
+                _editorial_plotly_layout(fig_p3_6, height=250, margin={"l": 12, "r": 18, "t": 6, "b": 38})
+                fig_p3_6.update_layout(
+                    barmode="stack",
+                    legend={"orientation": "h", "yanchor": "top", "y": -0.04, "xanchor": "center", "x": 0.5, "font": {"size": 10.5}},
                 )
-                top_store_row = st_df.iloc[-1]["store_id"] if not st_df.empty else "N/A"
-                top_wd_row = wd_df.iloc[-1]["weekday"] if not wd_df.empty else "Mid-Week"
-                st.markdown(
-                    f"<ul class='fw-muted' style='padding-left:1.1rem;margin-top:0.35rem;margin-bottom:0.8rem;line-height:1.58;font-size:0.88rem;'>"
-                    f"<li><strong>Intermittent Zero-Sale Rate:</strong> <strong>{zero_rate_slice:.1f}%</strong> of SKU-days record 0 units sold (explains why tree-based LightGBM beats linear Ridge).</li>"
-                    f"<li><strong>Peak Overstock Exposure:</strong> <code>{top_wd_row}</code> and store <code>{top_store_row}</code> carry the highest unsold buffer risk.</li>"
-                    f"<li><strong>Regional SNAP &amp; Calendar Shocks:</strong> SNAP shifts demand by <strong>{lift_txt}</strong> (peaking at <strong>+27.8%</strong> in WI vs. <strong>+6.2%</strong> in CA); holidays dip <strong>-2.5%</strong> on the event date after pre-holiday stock-ups.</li>"
-                    f"<li><strong>Unit-Value Risk:</strong> <code>FOODS_2</code> averages <strong>$3.50/unit</strong> (+50% vs. <code>FOODS_3</code> at $2.34), generating <strong>26.5%</strong> of dollar revenue.</li>"
-                    f"</ul>",
-                    unsafe_allow_html=True,
-                )
-                st.download_button(
-                    label="Export Active Filtered BI Slice (CSV)",
-                    data=flt.to_csv(index=False).encode("utf-8"),
-                    file_name="FoodWiseAI_Filtered_BI_Slice.csv",
-                    mime="text/csv",
-                    key="bi_dl_csv",
-                )
+                fig_p3_6.update_xaxes(showticklabels=False, showline=False, range=[0, 445])
+                fig_p3_6.update_yaxes(showline=False)
+                st.plotly_chart(fig_p3_6, theme=None, config=p_cfg, key="pbi_p3_balance", **_PLOTLY_WIDTH_KW)
 
+    bullets_p3 = (
+        "<li><strong>Spatial Locality to Multimodal Vision:</strong> Flattening pixels in <code>Baseline ANN</code> collapses to <strong>6.46%</strong>; <code>CLIP ViT-B/32</code> reaches <strong>98.54%</strong> and cuts false-fresh rotten errors from 10 (MobileNetV2) down to <strong>2</strong>.</li>"
+        "<li><strong>Surface Contrast Effect:</strong> High-contrast yellow/green skins (Banana, Grape, Guava) reach <strong>100.0% F1</strong>, while dark-red Strawberry &amp; Pomegranate reach <strong>96.7% F1</strong>.</li>"
+        "<li><strong>Temporal Demand Dominance:</strong> 7-day and 28-day rolling/lag velocities drive <strong>80.1%</strong> of <code>LightGBM</code> split decisions (RMSE <strong>2.6377</strong>, R² <strong>0.7005</strong>).</li>"
+    )
+    _render_bi_export_strip(flt, bullets_p3, "bi_dl_csv_p3")
+
+
+def render_bi_insights() -> None:
+    cube = load_csv_safe(BI_CUBE_PATH)
+    df_per_cls = load_csv_safe(DL_PER_CLASS_PATH)
+
+    for cf_key in ("bi_cf_dept", "bi_cf_month", "bi_cf_store", "bi_cf_weekday"):
+        if cf_key not in st.session_state:
+            st.session_state[cf_key] = None
+
+    top_l, top_r = st.columns([1.48, 1.05], gap="medium")
+    with top_l:
+        st.markdown(
+            """
+            <div class="fw-bi-banner">
+                <div>
+                    <div class="fw-bi-banner-title">Retail Food Waste &amp; Demand Intelligence</div>
+                    <div class="fw-bi-banner-sub">
+                        3-Page Interactive Executive BI Report (14,370 M5 FOODS SKUs · 10 Stores · 16 Produce Classes) — Synced Slicers &amp; Click-to-Cross-Filter
+                    </div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with top_r:
+        bi_page = _slicer_control(
+            "BI Report Page (Power BI Multi-Page View)",
+            [
+                "1 · Waste & Revenue",
+                "2 · Stores & Calendar",
+                "3 · Vision & AI Models",
+            ],
+            key="bi_report_subpage",
+        )
+
+    if cube is None or cube.empty:
+        st.warning("BI cube `eda/m5/m5_bi_insights_cube.csv` not found.")
+        return
+
+    # Synced Global Slicers Bar across BI Report Pages
+    qtr_map = {"All": "All Quarters", "Q1": "Qtr 1", "Q2": "Qtr 2", "Q3": "Qtr 3", "Q4": "Qtr 4"}
+    s0, s1, s2, s3, s4 = st.columns([1.08, 1.02, 0.86, 1.25, 0.92], gap="small")
+    with s0:
+        waste_level = _slicer_control(
+            "Overstock Tier",
+            ["All", "High", "Medium", "Low"],
+            key="bi_waste_tier",
+        )
+    with s1:
+        qtr_short = _slicer_control(
+            "Fiscal Quarter",
+            ["All", "Q1", "Q2", "Q3", "Q4"],
+            key="bi_qtr",
+        )
+        quarter_sel = qtr_map.get(qtr_short, "All Quarters")
+    with s2:
+        state_sel = _slicer_control(
+            "State Market",
+            ["All", "CA", "TX", "WI"],
+            key="bi_state",
+        )
+    with s3:
+        dept_sel = _slicer_control(
+            "Foods Department",
+            ["All", "FOODS_1", "FOODS_2", "FOODS_3"],
+            key="bi_dept",
+        )
+    with s4:
+        snap_sel = _slicer_control(
+            "SNAP Schedule",
+            ["All", "SNAP", "Regular"],
+            key="bi_snap",
+        )
+
+    active_cfs = [
+        f"Dept: {DEPT_DISPLAY_NAMES.get(st.session_state['bi_cf_dept'], st.session_state['bi_cf_dept'])}" if st.session_state["bi_cf_dept"] else "",
+        f"Month: {st.session_state['bi_cf_month']}" if st.session_state["bi_cf_month"] else "",
+        f"Store: {st.session_state['bi_cf_store']}" if st.session_state["bi_cf_store"] else "",
+        f"Day: {st.session_state['bi_cf_weekday']}" if st.session_state["bi_cf_weekday"] else "",
+    ]
+    active_cfs = [x for x in active_cfs if x]
+    if active_cfs:
+        cf_c1, cf_c2 = st.columns([3.5, 1.0])
+        cf_c1.info("Active Synced Cross-Filters: **" + " · ".join(active_cfs) + "** (click same bar again or reset)")
+        if cf_c2.button("Reset Chart Cross-Filters", key="bi_reset_cf"):
+            for cf_key in ("bi_cf_dept", "bi_cf_month", "bi_cf_store", "bi_cf_weekday"):
+                st.session_state[cf_key] = None
+            st.rerun()
+
+    base_flt = cube.copy()
+    if waste_level != "All":
+        base_flt = base_flt[base_flt["waste_tier"] == waste_level]
+    if state_sel != "All":
+        base_flt = base_flt[base_flt["state_id"] == state_sel]
+    if dept_sel != "All":
+        base_flt = base_flt[base_flt["dept_id"] == dept_sel]
+    if snap_sel == "SNAP":
+        base_flt = base_flt[base_flt["snap"] == 1]
+    elif snap_sel == "Regular":
+        base_flt = base_flt[base_flt["snap"] == 0]
+
+    flt = base_flt.copy()
+    if st.session_state["bi_cf_dept"]:
+        flt = flt[flt["dept_id"] == st.session_state["bi_cf_dept"]]
+    if st.session_state["bi_cf_month"]:
+        flt = flt[flt["month_name"] == st.session_state["bi_cf_month"]]
+    if st.session_state["bi_cf_store"]:
+        flt = flt[flt["store_id"] == st.session_state["bi_cf_store"]]
+    if st.session_state["bi_cf_weekday"]:
+        flt = flt[flt["weekday"] == st.session_state["bi_cf_weekday"]]
+
+    flt_all_qtrs = flt.copy()
+    if quarter_sel != "All Quarters":
+        flt = flt[flt["quarter"] == quarter_sel]
+
+    if flt.empty:
+        st.info("No records match the selected slicer & cross-filter combination. Reset one of the filters above.")
+        return
+
+    p_cfg = {"displayModeBar": False}
+
+    if bi_page.startswith("1"):
+        _render_bi_page1_overview(flt, flt_all_qtrs, base_flt, quarter_sel, p_cfg)
+    elif bi_page.startswith("2"):
+        _render_bi_page2_regional_calendar(cube, flt, base_flt, waste_level, state_sel, dept_sel, quarter_sel, p_cfg)
+    else:
+        _render_bi_page3_vision_ai_benchmarks(flt, df_per_cls, p_cfg)
 
 # ---------------------------------------------------------------------------
 # Page 2 — Demand Forecasting & Store Replenishment
