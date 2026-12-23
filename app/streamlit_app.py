@@ -1564,8 +1564,12 @@ def _render_bi_page2_regional_calendar(
 
 
 def _render_bi_page3_vision_ai_benchmarks(
-    flt: pd.DataFrame,
     df_per_cls: pd.DataFrame | None,
+    p3_cond: str,
+    p3_skin: str,
+    p3_fmetric: str,
+    p3_dl_metric: str,
+    p3_ml_metric: str,
     p_cfg: dict[str, Any],
 ) -> None:
     df_dl_comp = load_csv_safe(DL_COMPARISON_PATH)
@@ -1573,87 +1577,208 @@ def _render_bi_page3_vision_ai_benchmarks(
     df_ml_imp = load_csv_safe(ML_IMPORTANCE_PATH)
     df_fr_cnt = load_csv_safe(EDA_FRUITS_DIR / "fruits_class_counts.csv")
 
+    skin_groups: dict[str, set[str]] = {
+        "High": {"Banana", "Grape", "Guava"},
+        "Med": {"Apple", "Jujube", "Orange"},
+        "Dark-Red": {"Pomegranate", "Strawberry"},
+    }
+    fmetric_col_map = {"F1": "f1_score", "Precision": "precision", "Recall": "recall"}
+    f_col_name = fmetric_col_map.get(p3_fmetric, "f1_score")
+
+    # Prepare enriched per-class DataFrame
+    cls_work = pd.DataFrame()
+    if df_per_cls is not None and not df_per_cls.empty:
+        cls_work = df_per_cls.copy()
+        cls_work["condition"] = np.where(cls_work["class_name"].str.startswith("Fresh"), "Fresh", "Rotten")
+        cls_work["fruit"] = (
+            cls_work["class_name"]
+            .str.replace("Fresh", "", regex=False)
+            .str.replace("Rotten", "", regex=False)
+        )
+        if p3_skin in skin_groups:
+            cls_work = cls_work[cls_work["fruit"].isin(skin_groups[p3_skin])]
+
+    # Slice for KPIs (respects p3_cond, p3_skin, AND clicked bi_cf_fruit)
+    cls_kpi_slice = cls_work.copy()
+    if not cls_kpi_slice.empty:
+        if p3_cond in ("Fresh", "Rotten"):
+            cls_kpi_slice = cls_kpi_slice[cls_kpi_slice["condition"] == p3_cond]
+        if st.session_state.get("bi_cf_fruit"):
+            sub_f = cls_kpi_slice[cls_kpi_slice["fruit"] == st.session_state["bi_cf_fruit"]]
+            if not sub_f.empty:
+                cls_kpi_slice = sub_f
+
+    # Compute dynamic image counts & vision KPIs
+    n_classes_active = int(len(cls_kpi_slice)) if not cls_kpi_slice.empty else 16
+    if n_classes_active == 16:
+        n_photos_active = 3199
+    else:
+        n_photos_active = n_classes_active * 200
+    holdout_imgs = int(cls_kpi_slice["support"].sum()) if (not cls_kpi_slice.empty and "support" in cls_kpi_slice.columns) else (n_classes_active * 30)
+    slice_vis_score = float(cls_kpi_slice[f_col_name].mean() * 100.0) if not cls_kpi_slice.empty else 98.54
+
+    # Active DL Model KPI
+    dl_col_map = {"Acc": "accuracy", "F1": "f1", "Prec": "precision", "Params": "params"}
+    dl_m_col = dl_col_map.get(p3_dl_metric, "accuracy")
+    short_dl_names = {
+        "CLIP ViT-B/32 + Logistic Regression": "CLIP ViT-B/32",
+        "MobileNetV2 (Transfer Learning)": "MobileNetV2",
+        "Custom 3-Block CNN": "Custom 3-Block CNN",
+        "Baseline ANN (MLP)": "Baseline ANN",
+    }
+    dl_kpi_val = "98.54%"
+    dl_kpi_sub = "CLIP ViT-B/32"
+    if df_dl_comp is not None and not df_dl_comp.empty:
+        dl_sorted = df_dl_comp.sort_values(dl_m_col, ascending=(p3_dl_metric == "Params"))
+        sel_dl_row = dl_sorted.iloc[0]
+        if st.session_state.get("bi_cf_dl_model"):
+            m_dl = df_dl_comp[df_dl_comp["model"] == st.session_state["bi_cf_dl_model"]]
+            if not m_dl.empty:
+                sel_dl_row = m_dl.iloc[0]
+        dl_kpi_sub = short_dl_names.get(str(sel_dl_row["model"]), str(sel_dl_row["model"]))
+        if p3_dl_metric == "Params":
+            dl_kpi_val = _fmt_compact(float(sel_dl_row["params"]))
+        else:
+            dl_kpi_val = f"{float(sel_dl_row[dl_m_col]) * 100.0:.2f}%"
+
+    # Active ML Model KPI
+    ml_col_map = {"RMSE": "RMSE", "MAE": "MAE", "R²": "R2", "CV": "CV_RMSE"}
+    ml_m_col = ml_col_map.get(p3_ml_metric, "RMSE")
+    ml_higher_better = p3_ml_metric == "R²"
+    ml_kpi_val = "2.638"
+    ml_kpi_sub = "LightGBM"
+    ml_r2_val = "0.701"
+    if df_ml_comp is not None and not df_ml_comp.empty:
+        ml_sorted = df_ml_comp.sort_values(ml_m_col, ascending=not ml_higher_better)
+        sel_ml_row = ml_sorted.iloc[0]
+        if st.session_state.get("bi_cf_ml_model"):
+            m_ml = df_ml_comp[df_ml_comp["model"] == st.session_state["bi_cf_ml_model"]]
+            if not m_ml.empty:
+                sel_ml_row = m_ml.iloc[0]
+        ml_kpi_sub = str(sel_ml_row["model"])
+        ml_kpi_val = f"{float(sel_ml_row[ml_m_col]):.3f}"
+        ml_r2_val = f"{float(sel_ml_row['R2']):.3f}"
+
+    fruit_scope_lbl = st.session_state["bi_cf_fruit"] if st.session_state.get("bi_cf_fruit") else f"{n_classes_active} active classes"
+
     k3 = st.columns(7, gap="small")
-    k3[0].markdown(_bi_kpi_html("Clean Fruit Images", "3,199", "16 balanced classes", alt=True), unsafe_allow_html=True)
-    k3[1].markdown(_bi_kpi_html("Unseen Holdout", "480 imgs", "30 test / class"), unsafe_allow_html=True)
-    k3[2].markdown(_bi_kpi_html("Champion Vision", "98.54%", "CLIP ViT-B/32", alt=True), unsafe_allow_html=True)
-    k3[3].markdown(_bi_kpi_html("Fresh vs. Rotten", "98.8%", "Only 2 false-fresh", alt=True), unsafe_allow_html=True)
-    k3[4].markdown(_bi_kpi_html("Champion M5 RMSE", "2.638", "LightGBM Regressor", alt=True), unsafe_allow_html=True)
-    k3[5].markdown(_bi_kpi_html("Holdout M5 R²", "0.701", "28-day chronological"), unsafe_allow_html=True)
+    k3[0].markdown(_bi_kpi_html("Filtered Photos", f"{n_photos_active:,}", fruit_scope_lbl, alt=True), unsafe_allow_html=True)
+    k3[1].markdown(_bi_kpi_html("Holdout Support", f"{holdout_imgs} imgs", f"{p3_cond} · {p3_skin} skin"), unsafe_allow_html=True)
+    k3[2].markdown(_bi_kpi_html(f"Fruit {p3_fmetric}", f"{slice_vis_score:.2f}%", fruit_scope_lbl, alt=True), unsafe_allow_html=True)
+    k3[3].markdown(_bi_kpi_html(f"DL {p3_dl_metric}", dl_kpi_val, dl_kpi_sub, alt=True), unsafe_allow_html=True)
+    k3[4].markdown(_bi_kpi_html(f"ML {p3_ml_metric}", ml_kpi_val, ml_kpi_sub, alt=True), unsafe_allow_html=True)
+    k3[5].markdown(_bi_kpi_html("Selected ML R²", ml_r2_val, f"{ml_kpi_sub} holdout"), unsafe_allow_html=True)
     k3[6].markdown(_bi_kpi_html("OOD Safety Gate", "38 Anchors", "Zero-shot abstention"), unsafe_allow_html=True)
 
     st.markdown("<div style='height:0.75rem;'></div>", unsafe_allow_html=True)
 
-    # Row 1: Rotten F1 Skin-Contrast · Fresh vs Rotten F1 by Fruit · 4-Model Vision Benchmark
+    # Row 1: Per-Fruit Metric (Click-to-Cross-Filter) · Fresh vs Rotten Profile (Click) · 4-Model DL Benchmark (Click)
     r1_c1, r1_c2, r1_c3 = st.columns(3, gap="medium")
 
     with r1_c1:
         with st.container(border=True):
+            cond_hdr = "Fresh" if p3_cond == "Fresh" else ("Rotten" if p3_cond == "Rotten" else "Macro Avg")
             _bi_chart_header(
-                "Per-Fruit Rotten Detection F1 (Skin Contrast)",
-                "100% F1 on high-contrast skins vs. 96.7% on dark-red skins",
+                f"Per-Fruit {cond_hdr} {p3_fmetric} (Skin Contrast)",
+                "Click any fruit bar to cross-filter KPIs & charts",
             )
-            if df_per_cls is not None and not df_per_cls.empty and HAS_PLOTLY:
-                rotten_cls = df_per_cls[df_per_cls["class_name"].str.startswith("Rotten")].copy()
-                rotten_cls["fruit"] = rotten_cls["class_name"].str.replace("Rotten", "", regex=False)
-                rotten_cls = rotten_cls.sort_values("f1_score", ascending=True)
-                f1_colors = [
-                    "#788C5D" if v >= 0.999 else ("#D9A066" if v >= 0.98 else "#C96442")
-                    for v in rotten_cls["f1_score"]
-                ]
+            if not cls_work.empty and HAS_PLOTLY:
+                c1_src = cls_work if p3_cond == "All" else cls_work[cls_work["condition"] == p3_cond]
+                c1_agg = (
+                    c1_src.groupby("fruit", as_index=False)
+                    .agg(
+                        score=(f_col_name, "mean"),
+                        prec=("precision", "mean"),
+                        rec=("recall", "mean"),
+                        f1=("f1_score", "mean"),
+                    )
+                    .sort_values("score", ascending=True)
+                )
+                active_fr = st.session_state.get("bi_cf_fruit")
+                c1_colors = []
+                for fr_nm, sc_v in zip(c1_agg["fruit"], c1_agg["score"]):
+                    base_c = "#788C5D" if sc_v >= 0.999 else ("#D9A066" if sc_v >= 0.98 else "#C96442")
+                    c1_colors.append(base_c if (active_fr in (None, fr_nm)) else "#E8E6DC")
+
                 fig_p3_1 = go.Figure(
                     go.Bar(
-                        x=rotten_cls["f1_score"] * 100.0,
-                        y=[f"{f}  " for f in rotten_cls["fruit"]],
+                        x=c1_agg["score"] * 100.0,
+                        y=[f"{f}  " for f in c1_agg["fruit"]],
                         orientation="h",
-                        text=[f" {v * 100:.1f}%" for v in rotten_cls["f1_score"]],
+                        text=[f" {v * 100:.1f}%" for v in c1_agg["score"]],
                         textposition="outside",
                         textfont={"size": 10.6, "color": "#141413"},
                         cliponaxis=False,
-                        marker={"color": f1_colors, "cornerradius": 4},
-                        customdata=np.stack([rotten_cls["fruit"], rotten_cls["precision"] * 100.0, rotten_cls["recall"] * 100.0], axis=-1),
-                        hovertemplate="<b>Rotten %{customdata[0]}</b><br>F1-Score: %{x:.2f}%<br>Precision: %{customdata[1]:.2f}% · Recall: %{customdata[2]:.2f}%<extra></extra>",
+                        marker={"color": c1_colors, "cornerradius": 4},
+                        customdata=np.stack(
+                            [c1_agg["fruit"], c1_agg["prec"] * 100.0, c1_agg["rec"] * 100.0, c1_agg["f1"] * 100.0],
+                            axis=-1,
+                        ),
+                        hovertemplate=(
+                            "<b>%{customdata[0]}</b> (" + cond_hdr + ")<br>"
+                            "F1-Score: %{customdata[3]:.2f}%<br>"
+                            "Precision: %{customdata[1]:.2f}% · Recall: %{customdata[2]:.2f}%<extra></extra>"
+                        ),
                     )
                 )
                 _editorial_plotly_layout(fig_p3_1, height=245, margin={"l": 12, "r": 56, "t": 6, "b": 12})
-                fig_p3_1.update_xaxes(showticklabels=False, showline=False, range=[82, 106])
+                fig_p3_1.update_xaxes(showticklabels=False, showline=False, range=[82, 107])
                 fig_p3_1.update_yaxes(showline=False)
-                st.plotly_chart(fig_p3_1, theme=None, config=p_cfg, key="pbi_p3_rot_f1", **_PLOTLY_WIDTH_KW)
+                ev_p3_1 = st.plotly_chart(
+                    fig_p3_1, theme=None, config=p_cfg, key="pbi_p3_rot_f1", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW
+                )
+                pt_p3_1 = _extract_plotly_clicked_point(ev_p3_1)
+                if pt_p3_1 and "customdata" in pt_p3_1:
+                    c_fr = str(pt_p3_1["customdata"][0])
+                    n_fr = None if st.session_state.get("bi_cf_fruit") == c_fr else c_fr
+                    if n_fr != st.session_state.get("bi_cf_fruit"):
+                        st.session_state["bi_cf_fruit"] = n_fr
+                        st.rerun()
 
     with r1_c2:
         with st.container(border=True):
             _bi_chart_header(
-                "Fresh vs. Rotten F1 Profile Across 8 Fruits",
-                "Balanced class sensitivity on unseen holdout test set",
+                f"Fresh vs. Rotten {p3_fmetric} Profile",
+                "Class sensitivity by fruit · Click bar to cross-filter",
             )
-            if df_per_cls is not None and not df_per_cls.empty and HAS_PLOTLY:
-                fr_df = df_per_cls[df_per_cls["class_name"].str.startswith("Fresh")].copy()
-                fr_df["fruit"] = fr_df["class_name"].str.replace("Fresh", "", regex=False)
-                rt_df = df_per_cls[df_per_cls["class_name"].str.startswith("Rotten")].copy()
-                rt_df["fruit"] = rt_df["class_name"].str.replace("Rotten", "", regex=False)
-                merged_fr = pd.merge(fr_df[["fruit", "f1_score"]], rt_df[["fruit", "f1_score"]], on="fruit", suffixes=("_fresh", "_rotten"))
-                merged_fr = merged_fr.sort_values("f1_score_rotten", ascending=True)
+            if not cls_work.empty and HAS_PLOTLY:
+                fr_df = cls_work[cls_work["condition"] == "Fresh"].copy()
+                rt_df = cls_work[cls_work["condition"] == "Rotten"].copy()
+                merged_fr = pd.merge(
+                    fr_df[["fruit", f_col_name]],
+                    rt_df[["fruit", f_col_name]],
+                    on="fruit",
+                    suffixes=("_fresh", "_rotten"),
+                ).sort_values(f"{f_col_name}_rotten", ascending=True)
+                active_fr = st.session_state.get("bi_cf_fruit")
+                fr_cols = ["#788C5D" if (active_fr in (None, f)) else "#E8E6DC" for f in merged_fr["fruit"]]
+                rt_cols = ["#C96442" if (active_fr in (None, f)) else "#E8E6DC" for f in merged_fr["fruit"]]
+
                 fig_p3_2 = go.Figure()
-                fig_p3_2.add_trace(
-                    go.Bar(
-                        name="Fresh F1",
-                        x=merged_fr["f1_score_fresh"] * 100.0,
-                        y=[f"{f}  " for f in merged_fr["fruit"]],
-                        orientation="h",
-                        marker={"color": "#788C5D", "cornerradius": 3},
-                        hovertemplate="<b>Fresh %{y}</b><br>F1-Score: %{x:.2f}%<extra></extra>",
+                if p3_cond in ("All", "Fresh"):
+                    fig_p3_2.add_trace(
+                        go.Bar(
+                            name=f"Fresh {p3_fmetric}",
+                            x=merged_fr[f"{f_col_name}_fresh"] * 100.0,
+                            y=[f"{f}  " for f in merged_fr["fruit"]],
+                            orientation="h",
+                            marker={"color": fr_cols, "cornerradius": 3},
+                            customdata=np.stack([merged_fr["fruit"]], axis=-1),
+                            hovertemplate="<b>Fresh %{customdata[0]}</b><br>" + p3_fmetric + ": %{x:.2f}%<extra></extra>",
+                        )
                     )
-                )
-                fig_p3_2.add_trace(
-                    go.Bar(
-                        name="Rotten F1",
-                        x=merged_fr["f1_score_rotten"] * 100.0,
-                        y=[f"{f}  " for f in merged_fr["fruit"]],
-                        orientation="h",
-                        marker={"color": "#C96442", "cornerradius": 3},
-                        hovertemplate="<b>Rotten %{y}</b><br>F1-Score: %{x:.2f}%<extra></extra>",
+                if p3_cond in ("All", "Rotten"):
+                    fig_p3_2.add_trace(
+                        go.Bar(
+                            name=f"Rotten {p3_fmetric}",
+                            x=merged_fr[f"{f_col_name}_rotten"] * 100.0,
+                            y=[f"{f}  " for f in merged_fr["fruit"]],
+                            orientation="h",
+                            marker={"color": rt_cols, "cornerradius": 3},
+                            customdata=np.stack([merged_fr["fruit"]], axis=-1),
+                            hovertemplate="<b>Rotten %{customdata[0]}</b><br>" + p3_fmetric + ": %{x:.2f}%<extra></extra>",
+                        )
                     )
-                )
                 _editorial_plotly_layout(fig_p3_2, height=245, margin={"l": 12, "r": 16, "t": 6, "b": 38})
                 fig_p3_2.update_layout(
                     barmode="group",
@@ -1661,73 +1786,143 @@ def _render_bi_page3_vision_ai_benchmarks(
                 )
                 fig_p3_2.update_xaxes(showticklabels=False, showline=False, range=[85, 103])
                 fig_p3_2.update_yaxes(showline=False)
-                st.plotly_chart(fig_p3_2, theme=None, config=p_cfg, key="pbi_p3_fr_vs_rt", **_PLOTLY_WIDTH_KW)
+                ev_p3_2 = st.plotly_chart(
+                    fig_p3_2, theme=None, config=p_cfg, key="pbi_p3_fr_vs_rt", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW
+                )
+                pt_p3_2 = _extract_plotly_clicked_point(ev_p3_2)
+                if pt_p3_2 and "customdata" in pt_p3_2:
+                    c_fr2 = str(pt_p3_2["customdata"][0])
+                    n_fr2 = None if st.session_state.get("bi_cf_fruit") == c_fr2 else c_fr2
+                    if n_fr2 != st.session_state.get("bi_cf_fruit"):
+                        st.session_state["bi_cf_fruit"] = n_fr2
+                        st.rerun()
 
     with r1_c3:
         with st.container(border=True):
+            dl_sub_map = {
+                "Acc": "Unseen holdout accuracy (%) · Click model to inspect",
+                "F1": "Macro F1-Score (%) · Click model to inspect",
+                "Prec": "Macro Precision (%) · Click model to inspect",
+                "Params": "Total parameter count · Click model to inspect",
+            }
             _bi_chart_header(
-                "4-Architecture Deep Learning Benchmark",
-                "Unseen 16-class holdout accuracy (% · 480 test images)",
+                f"4-Architecture DL Benchmark ({p3_dl_metric})",
+                dl_sub_map.get(p3_dl_metric, "Unseen 16-class holdout evaluation"),
             )
             if df_dl_comp is not None and not df_dl_comp.empty and HAS_PLOTLY:
-                dl_p = df_dl_comp.copy().sort_values("accuracy", ascending=True)
-                short_dl = {
-                    "CLIP ViT-B/32 + Logistic Regression": "CLIP ViT-B/32  ",
-                    "MobileNetV2 (Transfer Learning)": "MobileNetV2  ",
-                    "Custom 3-Block CNN": "Custom 3-Block CNN  ",
-                    "Baseline ANN (MLP)": "Baseline ANN  ",
-                }
-                dl_p["lbl"] = dl_p["model"].map(lambda m: short_dl.get(m, f"{m}  "))
-                dl_cols = ["#788C5D" if v >= 0.98 else ("#4A6B82" if v >= 0.85 else "#B8B5AA") for v in dl_p["accuracy"]]
+                dl_p = df_dl_comp.copy()
+                if p3_dl_metric == "Params":
+                    dl_p = dl_p.sort_values("params", ascending=False)
+                    x_vals_dl = np.log10(dl_p["params"].clip(lower=1.0))
+                    txt_dl = [f" {_fmt_compact(float(v))}" for v in dl_p["params"]]
+                    x_max_dl = float(x_vals_dl.max()) * 1.24
+                else:
+                    dl_p = dl_p.sort_values(dl_m_col, ascending=True)
+                    x_vals_dl = dl_p[dl_m_col] * 100.0
+                    txt_dl = [f" {v * 100:.2f}%" for v in dl_p[dl_m_col]]
+                    x_max_dl = 122.0
+
+                dl_p["lbl"] = dl_p["model"].map(lambda m: f"{short_dl_names.get(m, m)}  ")
+                active_dl = st.session_state.get("bi_cf_dl_model")
+                dl_cols = []
+                for m_raw, acc_v in zip(dl_p["model"], dl_p["accuracy"]):
+                    base_c = "#788C5D" if acc_v >= 0.98 else ("#4A6B82" if acc_v >= 0.85 else "#B8B5AA")
+                    dl_cols.append(base_c if (active_dl in (None, m_raw)) else "#E8E6DC")
+
                 fig_p3_3 = go.Figure(
                     go.Bar(
-                        x=dl_p["accuracy"] * 100.0,
+                        x=x_vals_dl,
                         y=dl_p["lbl"],
                         orientation="h",
-                        text=[f" {v * 100:.2f}%" for v in dl_p["accuracy"]],
+                        text=txt_dl,
                         textposition="outside",
                         textfont={"size": 10.6, "color": "#141413"},
                         cliponaxis=False,
                         marker={"color": dl_cols, "cornerradius": 4},
-                        customdata=np.stack([dl_p["model"], dl_p["params"], dl_p["f1"] * 100.0], axis=-1),
-                        hovertemplate="<b>%{customdata[0]}</b><br>Test Accuracy: %{x:.2f}%<br>Macro F1: %{customdata[2]:.2f}%<br>Parameters: %{customdata[1]:,}<extra></extra>",
+                        customdata=np.stack(
+                            [dl_p["model"], dl_p["params"], dl_p["accuracy"] * 100.0, dl_p["f1"] * 100.0], axis=-1
+                        ),
+                        hovertemplate=(
+                            "<b>%{customdata[0]}</b><br>"
+                            "Test Accuracy: %{customdata[2]:.2f}%<br>"
+                            "Macro F1: %{customdata[3]:.2f}%<br>"
+                            "Parameters: %{customdata[1]:,}<extra></extra>"
+                        ),
                     )
                 )
-                _editorial_plotly_layout(fig_p3_3, height=245, margin={"l": 12, "r": 62, "t": 8, "b": 12})
-                fig_p3_3.update_xaxes(showticklabels=False, showline=False, range=[0, 122])
+                _editorial_plotly_layout(fig_p3_3, height=245, margin={"l": 12, "r": 66, "t": 8, "b": 12})
+                fig_p3_3.update_xaxes(showticklabels=False, showline=False, range=[0, x_max_dl])
                 fig_p3_3.update_yaxes(showline=False)
-                st.plotly_chart(fig_p3_3, theme=None, config=p_cfg, key="pbi_p3_dl_bench", **_PLOTLY_WIDTH_KW)
+                ev_p3_3 = st.plotly_chart(
+                    fig_p3_3, theme=None, config=p_cfg, key="pbi_p3_dl_bench", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW
+                )
+                pt_p3_3 = _extract_plotly_clicked_point(ev_p3_3)
+                if pt_p3_3 and "customdata" in pt_p3_3:
+                    c_dl = str(pt_p3_3["customdata"][0])
+                    n_dl = None if st.session_state.get("bi_cf_dl_model") == c_dl else c_dl
+                    if n_dl != st.session_state.get("bi_cf_dl_model"):
+                        st.session_state["bi_cf_dl_model"] = n_dl
+                        st.rerun()
 
-    # Row 2: 5-Model ML Benchmark · Primary Demand Drivers · 16-Class Dataset Balance
+    # Row 2: 5-Model ML Benchmark (Interactive Metric & Click) · Primary Demand Drivers · 16-Class Dataset Balance (Click)
     r2_c1, r2_c2, r2_c3 = st.columns(3, gap="medium")
 
     with r2_c1:
         with st.container(border=True):
+            dir_note = "higher is better" if ml_higher_better else "lower is better"
             _bi_chart_header(
-                "5-Model M5 Demand Forecasting Benchmark",
-                "28-day chronological holdout RMSE (lower is better)",
+                f"5-Model M5 Benchmark ({p3_ml_metric})",
+                f"28-day holdout ({dir_note}) · Click model to inspect",
             )
             if df_ml_comp is not None and not df_ml_comp.empty and HAS_PLOTLY:
-                ml_p = df_ml_comp.copy().sort_values("RMSE", ascending=False)
-                ml_cols = ["#788C5D" if m == "LightGBM" else "#C96442" for m in ml_p["model"]]
+                ml_p = df_ml_comp.copy().sort_values(ml_m_col, ascending=ml_higher_better)
+                best_ml_name = str(ml_p.iloc[-1]["model"])
+                active_ml = st.session_state.get("bi_cf_ml_model")
+                ml_cols = []
+                for m_nm in ml_p["model"]:
+                    base_c = "#788C5D" if m_nm == best_ml_name else "#C96442"
+                    ml_cols.append(base_c if (active_ml in (None, m_nm)) else "#E8E6DC")
+
+                min_v_ml = float(ml_p[ml_m_col].min())
+                max_v_ml = float(ml_p[ml_m_col].max())
+                lo_ml = max(0.0, min_v_ml * 0.88)
+                hi_ml = max_v_ml + max((max_v_ml - lo_ml) * 0.46, 0.08)
+
                 fig_p3_4 = go.Figure(
                     go.Bar(
-                        x=ml_p["RMSE"],
+                        x=ml_p[ml_m_col],
                         y=[f"{m}  " for m in ml_p["model"]],
                         orientation="h",
-                        text=[f" {v:.3f} (R² {r:.3f})" for v, r in zip(ml_p["RMSE"], ml_p["R2"])],
+                        text=[f" {v:.3f}" for v in ml_p[ml_m_col]],
                         textposition="outside",
-                        textfont={"size": 10.3, "color": "#141413"},
+                        textfont={"size": 10.5, "color": "#141413"},
                         cliponaxis=False,
                         marker={"color": ml_cols, "cornerradius": 4},
-                        customdata=np.stack([ml_p["model"], ml_p["MAE"], ml_p["R2"], ml_p["CV_RMSE"]], axis=-1),
-                        hovertemplate="<b>%{customdata[0]}</b><br>Holdout RMSE: %{x:.4f}<br>Holdout MAE: %{customdata[1]:.4f}<br>Holdout R²: %{customdata[2]:.4f}<br>3-Fold CV RMSE: %{customdata[3]:.4f}<extra></extra>",
+                        customdata=np.stack(
+                            [ml_p["model"], ml_p["RMSE"], ml_p["MAE"], ml_p["R2"], ml_p["CV_RMSE"]], axis=-1
+                        ),
+                        hovertemplate=(
+                            "<b>%{customdata[0]}</b><br>"
+                            "Holdout RMSE: %{customdata[1]:.4f}<br>"
+                            "Holdout MAE: %{customdata[2]:.4f}<br>"
+                            "Holdout R²: %{customdata[3]:.4f}<br>"
+                            "3-Fold CV RMSE: %{customdata[4]:.4f}<extra></extra>"
+                        ),
                     )
                 )
-                _editorial_plotly_layout(fig_p3_4, height=250, margin={"l": 12, "r": 96, "t": 8, "b": 12})
-                fig_p3_4.update_xaxes(showticklabels=False, showline=False, range=[2.35, float(ml_p["RMSE"].max()) * 1.13])
+                _editorial_plotly_layout(fig_p3_4, height=250, margin={"l": 12, "r": 58, "t": 8, "b": 12})
+                fig_p3_4.update_xaxes(showticklabels=False, showline=False, range=[lo_ml, hi_ml])
                 fig_p3_4.update_yaxes(showline=False)
-                st.plotly_chart(fig_p3_4, theme=None, config=p_cfg, key="pbi_p3_ml_bench", **_PLOTLY_WIDTH_KW)
+                ev_p3_4 = st.plotly_chart(
+                    fig_p3_4, theme=None, config=p_cfg, key="pbi_p3_ml_bench", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW
+                )
+                pt_p3_4 = _extract_plotly_clicked_point(ev_p3_4)
+                if pt_p3_4 and "customdata" in pt_p3_4:
+                    c_ml = str(pt_p3_4["customdata"][0])
+                    n_ml = None if st.session_state.get("bi_cf_ml_model") == c_ml else c_ml
+                    if n_ml != st.session_state.get("bi_cf_ml_model"):
+                        st.session_state["bi_cf_ml_model"] = n_ml
+                        st.rerun()
 
     with r2_c2:
         with st.container(border=True):
@@ -1770,53 +1965,99 @@ def _render_bi_page3_vision_ai_benchmarks(
         with st.container(border=True):
             _bi_chart_header(
                 "16-Class Produce Dataset Balance",
-                "Original photograph counts per fruit species (Fresh vs. Rotten)",
+                "Original photos per fruit · Click bar to cross-filter",
             )
             if df_fr_cnt is not None and not df_fr_cnt.empty and HAS_PLOTLY:
-                fc_piv = df_fr_cnt.pivot(index="fruit", columns="condition", values="count").reset_index()
+                cnt_w = df_fr_cnt.copy()
+                if p3_skin in skin_groups:
+                    cnt_w = cnt_w[cnt_w["fruit"].isin(skin_groups[p3_skin])]
+                fc_piv = cnt_w.pivot(index="fruit", columns="condition", values="count").reset_index()
+                active_fr = st.session_state.get("bi_cf_fruit")
+                fr_b_cols = ["#788C5D" if (active_fr in (None, f)) else "#E8E6DC" for f in fc_piv["fruit"]]
+                rt_b_cols = ["#C96442" if (active_fr in (None, f)) else "#E8E6DC" for f in fc_piv["fruit"]]
+
                 fig_p3_6 = go.Figure()
-                if "Fresh" in fc_piv.columns:
+                if p3_cond in ("All", "Fresh") and "Fresh" in fc_piv.columns:
                     fig_p3_6.add_trace(
                         go.Bar(
                             name="Fresh (200/cls)",
                             x=fc_piv["Fresh"],
                             y=[f"{f}  " for f in fc_piv["fruit"]],
                             orientation="h",
-                            marker={"color": "#788C5D", "cornerradius": 3},
+                            marker={"color": fr_b_cols, "cornerradius": 3},
+                            customdata=np.stack([fc_piv["fruit"]], axis=-1),
+                            hovertemplate="<b>Fresh %{customdata[0]}</b>: %{x} original images<extra></extra>",
                         )
                     )
-                if "Rotten" in fc_piv.columns:
+                if p3_cond in ("All", "Rotten") and "Rotten" in fc_piv.columns:
                     fig_p3_6.add_trace(
                         go.Bar(
                             name="Rotten (200/cls)",
                             x=fc_piv["Rotten"],
                             y=[f"{f}  " for f in fc_piv["fruit"]],
                             orientation="h",
-                            marker={"color": "#C96442", "cornerradius": 3},
+                            marker={"color": rt_b_cols, "cornerradius": 3},
+                            customdata=np.stack([fc_piv["fruit"]], axis=-1),
+                            hovertemplate="<b>Rotten %{customdata[0]}</b>: %{x} original images<extra></extra>",
                         )
                     )
+                x_cap = 445 if p3_cond == "All" else 235
                 _editorial_plotly_layout(fig_p3_6, height=250, margin={"l": 12, "r": 18, "t": 6, "b": 38})
                 fig_p3_6.update_layout(
                     barmode="stack",
                     legend={"orientation": "h", "yanchor": "top", "y": -0.04, "xanchor": "center", "x": 0.5, "font": {"size": 10.5}},
                 )
-                fig_p3_6.update_xaxes(showticklabels=False, showline=False, range=[0, 445])
+                fig_p3_6.update_xaxes(showticklabels=False, showline=False, range=[0, x_cap])
                 fig_p3_6.update_yaxes(showline=False)
-                st.plotly_chart(fig_p3_6, theme=None, config=p_cfg, key="pbi_p3_balance", **_PLOTLY_WIDTH_KW)
+                ev_p3_6 = st.plotly_chart(
+                    fig_p3_6, theme=None, config=p_cfg, key="pbi_p3_balance", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW
+                )
+                pt_p3_6 = _extract_plotly_clicked_point(ev_p3_6)
+                if pt_p3_6 and "customdata" in pt_p3_6:
+                    c_fr6 = str(pt_p3_6["customdata"][0])
+                    n_fr6 = None if st.session_state.get("bi_cf_fruit") == c_fr6 else c_fr6
+                    if n_fr6 != st.session_state.get("bi_cf_fruit"):
+                        st.session_state["bi_cf_fruit"] = n_fr6
+                        st.rerun()
 
     bullets_p3 = (
-        "<li><strong>Spatial Locality to Multimodal Vision:</strong> Flattening pixels in <code>Baseline ANN</code> collapses to <strong>6.46%</strong>; <code>CLIP ViT-B/32</code> reaches <strong>98.54%</strong> and cuts false-fresh rotten errors from 10 (MobileNetV2) down to <strong>2</strong>.</li>"
-        "<li><strong>Surface Contrast Effect:</strong> High-contrast yellow/green skins (Banana, Grape, Guava) reach <strong>100.0% F1</strong>, while dark-red Strawberry &amp; Pomegranate reach <strong>96.7% F1</strong>.</li>"
-        "<li><strong>Temporal Demand Dominance:</strong> 7-day and 28-day rolling/lag velocities drive <strong>80.1%</strong> of <code>LightGBM</code> split decisions (RMSE <strong>2.6377</strong>, R² <strong>0.7005</strong>).</li>"
+        f"<li><strong>Active Produce Slice ({fruit_scope_lbl}):</strong> Mean <strong>{p3_fmetric}</strong> is <strong>{slice_vis_score:.2f}%</strong> across <strong>{holdout_imgs}</strong> unseen test photos ({p3_cond} · {p3_skin} contrast).</li>"
+        f"<li><strong>Vision Model Focus (<code>{dl_kpi_sub}</code>):</strong> Highlighted architecture scores <strong>{dl_kpi_val}</strong> on {p3_dl_metric}; <code>CLIP ViT-B/32</code> cuts false-fresh rotten errors to <strong>2 / 480</strong>.</li>"
+        f"<li><strong>Demand Model Focus (<code>{ml_kpi_sub}</code>):</strong> Achieves <strong>{ml_kpi_val}</strong> on {p3_ml_metric} (Holdout R² <strong>{ml_r2_val}</strong>), driven <strong>80.1%</strong> by 7-day &amp; 28-day sales memory.</li>"
     )
-    _render_bi_export_strip(flt, bullets_p3, "bi_dl_csv_p3")
+    export_df_p3 = cls_kpi_slice if not cls_kpi_slice.empty else pd.DataFrame()
+    with st.container(border=True):
+        c_l, c_r = st.columns([3.1, 1.0], gap="medium")
+        with c_l:
+            _bi_chart_header("Actionable Vision & AI Takeaways", "Live findings for active fruit, metric & model selections")
+            st.markdown(
+                f"<ul class='fw-muted' style='padding-left:1.1rem;margin-top:0.25rem;margin-bottom:0.2rem;line-height:1.58;font-size:0.88rem;'>{bullets_p3}</ul>",
+                unsafe_allow_html=True,
+            )
+        with c_r:
+            st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
+            st.download_button(
+                label="Export Filtered Vision Metrics (CSV)",
+                data=export_df_p3.to_csv(index=False).encode("utf-8"),
+                file_name="FoodWiseAI_Filtered_Vision_Metrics.csv",
+                mime="text/csv",
+                key="bi_dl_csv_p3",
+            )
 
 
 def render_bi_insights() -> None:
     cube = load_csv_safe(BI_CUBE_PATH)
     df_per_cls = load_csv_safe(DL_PER_CLASS_PATH)
 
-    for cf_key in ("bi_cf_dept", "bi_cf_month", "bi_cf_store", "bi_cf_weekday"):
+    for cf_key in (
+        "bi_cf_dept",
+        "bi_cf_month",
+        "bi_cf_store",
+        "bi_cf_weekday",
+        "bi_cf_fruit",
+        "bi_cf_dl_model",
+        "bi_cf_ml_model",
+    ):
         if cf_key not in st.session_state:
             st.session_state[cf_key] = None
 
@@ -1846,11 +2087,52 @@ def render_bi_insights() -> None:
             key="bi_report_subpage",
         )
 
+    p_cfg = {"displayModeBar": False}
+
+    # Page 3 renders its OWN dedicated Vision & AI Benchmark Slicers + Cross-Filters!
+    if bi_page.startswith("3"):
+        ps0, ps1, ps2, ps3, ps4 = st.columns([0.92, 1.18, 1.05, 1.08, 1.12], gap="small")
+        with ps0:
+            p3_cond = _slicer_control("Condition", ["All", "Fresh", "Rotten"], key="bi_p3_cond")
+        with ps1:
+            p3_skin = _slicer_control("Skin Contrast", ["All", "High", "Med", "Dark-Red"], key="bi_p3_skin")
+        with ps2:
+            p3_fmetric = _slicer_control("Fruit Metric", ["F1", "Precision", "Recall"], key="bi_p3_fmetric")
+        with ps3:
+            p3_dl_metric = _slicer_control("DL Metric", ["Acc", "F1", "Prec", "Params"], key="bi_p3_dlm")
+        with ps4:
+            p3_ml_metric = _slicer_control("ML Metric", ["RMSE", "MAE", "R²", "CV"], key="bi_p3_mlm")
+
+        p3_cfs = [
+            f"Fruit: {st.session_state['bi_cf_fruit']}" if st.session_state["bi_cf_fruit"] else "",
+            f"DL Model: {st.session_state['bi_cf_dl_model']}" if st.session_state["bi_cf_dl_model"] else "",
+            f"ML Model: {st.session_state['bi_cf_ml_model']}" if st.session_state["bi_cf_ml_model"] else "",
+        ]
+        p3_cfs = [x for x in p3_cfs if x]
+        if p3_cfs:
+            c1_p3, c2_p3 = st.columns([3.5, 1.0])
+            c1_p3.info("Active Vision & AI Cross-Filters: **" + " · ".join(p3_cfs) + "** (click same bar again or reset)")
+            if c2_p3.button("Reset Vision Cross-Filters", key="bi_p3_reset_cf"):
+                for k_p3 in ("bi_cf_fruit", "bi_cf_dl_model", "bi_cf_ml_model"):
+                    st.session_state[k_p3] = None
+                st.rerun()
+
+        _render_bi_page3_vision_ai_benchmarks(
+            df_per_cls=df_per_cls,
+            p3_cond=p3_cond,
+            p3_skin=p3_skin,
+            p3_fmetric=p3_fmetric,
+            p3_dl_metric=p3_dl_metric,
+            p3_ml_metric=p3_ml_metric,
+            p_cfg=p_cfg,
+        )
+        return
+
     if cube is None or cube.empty:
         st.warning("BI cube `eda/m5/m5_bi_insights_cube.csv` not found.")
         return
 
-    # Synced Global Slicers Bar across BI Report Pages
+    # Synced Global M5 Slicers Bar across BI Report Pages 1 & 2
     qtr_map = {"All": "All Quarters", "Q1": "Qtr 1", "Q2": "Qtr 2", "Q3": "Qtr 3", "Q4": "Qtr 4"}
     s0, s1, s2, s3, s4 = st.columns([1.08, 1.02, 0.86, 1.25, 0.92], gap="small")
     with s0:
@@ -1930,14 +2212,10 @@ def render_bi_insights() -> None:
         st.info("No records match the selected slicer & cross-filter combination. Reset one of the filters above.")
         return
 
-    p_cfg = {"displayModeBar": False}
-
     if bi_page.startswith("1"):
         _render_bi_page1_overview(flt, flt_all_qtrs, base_flt, quarter_sel, p_cfg)
-    elif bi_page.startswith("2"):
-        _render_bi_page2_regional_calendar(cube, flt, base_flt, waste_level, state_sel, dept_sel, quarter_sel, p_cfg)
     else:
-        _render_bi_page3_vision_ai_benchmarks(flt, df_per_cls, p_cfg)
+        _render_bi_page2_regional_calendar(cube, flt, base_flt, waste_level, state_sel, dept_sel, quarter_sel, p_cfg)
 
 # ---------------------------------------------------------------------------
 # Page 2 — Demand Forecasting & Store Replenishment
