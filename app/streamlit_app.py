@@ -35,6 +35,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 EDA_M5_DIR = REPO_ROOT / "eda" / "m5"
 EDA_FRUITS_DIR = REPO_ROOT / "eda" / "fruits"
 BI_CUBE_PATH = EDA_M5_DIR / "m5_bi_insights_cube.csv"
+SKU_INSIGHTS_PATH = EDA_M5_DIR / "m5_sku_insights.csv"
 
 ML_NOTEBOOK_PATH = REPO_ROOT / "ml" / "notebooks" / "M5_ML.ipynb"
 ML_COMPARISON_PATH = REPO_ROOT / "ml" / "outputs" / "ml_model_comparison.csv"
@@ -2045,8 +2046,808 @@ def _render_bi_page3_vision_ai_benchmarks(
             )
 
 
+def _classify_sku_price_tier(avg_price: float) -> str:
+    if avg_price < 2.0:
+        return "Budget (<$2)"
+    if avg_price <= 4.0:
+        return "Mid-Tier ($2–$4)"
+    return "Premium (>$4)"
+
+
+def _classify_sku_velocity(zero_pct: float) -> str:
+    if zero_pct < 15.0:
+        return "Fast Staple (<15% zero-days)"
+    if zero_pct <= 45.0:
+        return "Steady Mover (15–45% zero-days)"
+    return "Intermittent (>45% zero-days)"
+
+
+def _render_bi_page_products_sku(
+    sku_df: pd.DataFrame | None,
+    state_sel: str,
+    dept_sel: str,
+    ptier_sel: str,
+    rank_metric_sel: str,
+    store_sel: str,
+    p_cfg: dict[str, Any],
+) -> None:
+    if sku_df is None or sku_df.empty:
+        st.warning("Product SKU table `eda/m5/m5_sku_insights.csv` not found.")
+        return
+
+    df_base = sku_df.copy()
+    if state_sel != "All":
+        df_base = df_base[df_base["state_id"] == state_sel]
+    if store_sel != "All Stores":
+        df_base = df_base[df_base["store_id"] == store_sel]
+    if dept_sel != "All":
+        df_base = df_base[df_base["dept_id"] == dept_sel]
+
+    if df_base.empty:
+        st.info("No product records match the selected market/department filters.")
+        return
+
+    # Aggregate catalog view across active stores first so price tiers reflect active market avg price
+    def _agg_products(frame: pd.DataFrame) -> pd.DataFrame:
+        g = (
+            frame.groupby(["item_id", "dept_id"], as_index=False)
+            .agg(
+                avg_price=("avg_price", "mean"),
+                units_sold=("units_sold", "sum"),
+                revenue=("revenue", "sum"),
+                est_waste_units=("est_waste_units", "sum"),
+                est_waste_dollars=("est_waste_dollars", "sum"),
+                zero_days=("zero_days", "mean"),
+                stores_active=("store_id", "nunique"),
+            )
+        )
+        g["waste_rate_pct"] = (
+            g["est_waste_units"] / (g["units_sold"] + g["est_waste_units"]).clip(lower=1e-9) * 100.0
+        )
+        g["zero_pct"] = (g["zero_days"] / 365.0 * 100.0).clip(0.0, 100.0)
+        g["price_tier"] = g["avg_price"].map(_classify_sku_price_tier)
+        g["velocity_profile"] = g["zero_pct"].map(_classify_sku_velocity)
+        return g
+
+    prod_all_tiers = _agg_products(df_base)
+
+    ptier_map = {
+        "<$2": "Budget (<$2)",
+        "$2–$4": "Mid-Tier ($2–$4)",
+        ">$4": "Premium (>$4)",
+    }
+    if ptier_sel in ptier_map:
+        prod_slicer = prod_all_tiers[prod_all_tiers["price_tier"] == ptier_map[ptier_sel]].copy()
+    else:
+        prod_slicer = prod_all_tiers.copy()
+
+    # Apply chart click cross-filters (dept & price tier) before building product lookup options
+    prod_context = prod_slicer.copy()
+    if st.session_state.get("bi_cf_sku_dept"):
+        prod_context = prod_context[prod_context["dept_id"] == st.session_state["bi_cf_sku_dept"]]
+    if st.session_state.get("bi_cf_sku_tier"):
+        prod_context = prod_context[prod_context["price_tier"] == st.session_state["bi_cf_sku_tier"]]
+
+    if prod_context.empty:
+        st.info("No products match the active cross-filter combination. Reset filters below.")
+        if st.button("Reset Product Cross-Filters", key="bi_sku_empty_reset"):
+            st.session_state["bi_cf_sku"] = None
+            st.session_state["bi_cf_sku_dept"] = None
+            st.session_state["bi_cf_sku_tier"] = None
+            st.rerun()
+        return
+
+    metric_col_map = {
+        "Loss ($)": ("est_waste_dollars", "Est. Waste Loss ($)", "$"),
+        "Waste (u)": ("est_waste_units", "Est. Waste Units", ""),
+        "Rate (%)": ("waste_rate_pct", "Est. Waste Rate (%)", "%"),
+        "Revenue ($)": ("revenue", "Gross Revenue ($)", "$"),
+    }
+    m_col, m_label, m_unit = metric_col_map.get(
+        rank_metric_sel, ("est_waste_dollars", "Est. Waste Loss ($)", "$")
+    )
+
+    # Rank products cleanly (for Rate %, require >=100 units sold if available so tiny inactive tail rows don't distort)
+    if m_col == "waste_rate_pct" and (prod_context["units_sold"] >= 100).any():
+        prod_ranked = prod_context[prod_context["units_sold"] >= 100].sort_values(
+            [m_col, "est_waste_dollars"], ascending=[False, False]
+        ).reset_index(drop=True)
+    else:
+        prod_ranked = prod_context.sort_values(
+            [m_col, "est_waste_dollars"], ascending=[False, False]
+        ).reset_index(drop=True)
+
+    # Compute catalog dollar-loss rank for every SKU in prod_context
+    loss_order = prod_context.sort_values("est_waste_dollars", ascending=False).reset_index(drop=True)
+    loss_rank_lookup = {row["item_id"]: int(idx + 1) for idx, row in loss_order.iterrows()}
+
+    # Clear active SKU if filtered out by new market/tier slicer
+    active_sku = st.session_state.get("bi_cf_sku")
+    if active_sku and active_sku not in set(prod_context["item_id"]):
+        active_sku = None
+        st.session_state["bi_cf_sku"] = None
+
+    # Searchable Single-Product Spotlight Selector + Reset Strip
+    all_opt_label = f"All Matching Products ({len(prod_context):,} SKUs — Catalog Overview)"
+    sku_ids_ordered = list(prod_ranked["item_id"])
+    sku_label_map: dict[str, str] = {all_opt_label: ""}
+    id_to_opt_label: dict[str, str] = {}
+    for _, r_opt in prod_ranked.iterrows():
+        sid = str(r_opt["item_id"])
+        lbl = (
+            f"{sid}  ·  {r_opt['dept_id']}  ·  "
+            f"${r_opt['est_waste_dollars']:,.0f} loss  ·  "
+            f"{r_opt['est_waste_units']:,.0f} waste u  ·  "
+            f"${r_opt['avg_price']:.2f}/u ({r_opt['price_tier']})"
+        )
+        sku_label_map[lbl] = sid
+        id_to_opt_label[sid] = lbl
+
+    opt_list = [all_opt_label] + [id_to_opt_label[s] for s in sku_ids_ordered]
+    curr_opt = id_to_opt_label.get(active_sku, all_opt_label) if active_sku else all_opt_label
+    if st.session_state.get("bi_sku_spotlight_select") != curr_opt:
+        st.session_state["bi_sku_spotlight_select"] = curr_opt
+
+    def _on_sku_spotlight_change() -> None:
+        sel_txt = st.session_state.get("bi_sku_spotlight_select", all_opt_label)
+        st.session_state["bi_cf_sku"] = sku_label_map.get(sel_txt, "") or None
+
+    sp_c1, sp_c2 = st.columns([3.35, 1.0], gap="small")
+    with sp_c1:
+        st.selectbox(
+            "Inspect Specific Product / SKU (type SKU code or click any product bar / bubble below)",
+            options=opt_list,
+            key="bi_sku_spotlight_select",
+            on_change=_on_sku_spotlight_change,
+        )
+
+    active_sku = st.session_state.get("bi_cf_sku")
+    active_tags = [
+        f"Product: {active_sku}" if active_sku else "",
+        f"Dept: {st.session_state['bi_cf_sku_dept']}" if st.session_state.get("bi_cf_sku_dept") else "",
+        f"Tier: {st.session_state['bi_cf_sku_tier']}" if st.session_state.get("bi_cf_sku_tier") else "",
+    ]
+    active_tags = [t for t in active_tags if t]
+    with sp_c2:
+        st.markdown("<div style='height:1.68rem;'></div>", unsafe_allow_html=True)
+        if active_tags:
+            if st.button("Reset Product Focus", key="bi_sku_reset_all", use_container_width=True):
+                st.session_state["bi_cf_sku"] = None
+                st.session_state["bi_cf_sku_dept"] = None
+                st.session_state["bi_cf_sku_tier"] = None
+                st.rerun()
+        else:
+            st.markdown(
+                "<div class='fw-muted' style='font-size:0.78rem;padding-top:0.42rem;'>Click any bar or bubble to isolate a SKU</div>",
+                unsafe_allow_html=True,
+            )
+
+    if active_tags:
+        st.info("Active Product Insights Focus: **" + " · ".join(active_tags) + "**")
+
+    # Determine KPI scope (either focused single SKU or active filtered catalog)
+    kpi_prod = prod_context[prod_context["item_id"] == active_sku] if active_sku else prod_context
+    raw_kpi_rows = df_base[df_base["item_id"].isin(set(kpi_prod["item_id"]))]
+
+    n_unique_skus = int(kpi_prod["item_id"].nunique())
+    n_store_series = int(len(raw_kpi_rows))
+    tot_loss_usd = float(kpi_prod["est_waste_dollars"].sum())
+    tot_waste_u = float(kpi_prod["est_waste_units"].sum())
+    tot_sold_u = float(kpi_prod["units_sold"].sum())
+    tot_rev_usd = float(kpi_prod["revenue"].sum())
+    mean_price = float(kpi_prod["avg_price"].mean()) if not kpi_prod.empty else 0.0
+    waste_rate_overall = tot_waste_u / max(tot_sold_u + tot_waste_u, 1.0) * 100.0
+    zero_pct_overall = float(raw_kpi_rows["zero_days"].mean() / 365.0 * 100.0) if not raw_kpi_rows.empty else 0.0
+
+    top1_row = loss_order.iloc[0]
+    top1_id = str(top1_row["item_id"])
+    top1_loss = float(top1_row["est_waste_dollars"])
+    top1_price = float(top1_row["avg_price"])
+
+    # Pareto top 20% share across prod_context
+    n_top20 = max(1, int(round(len(loss_order) * 0.20)))
+    top20_share = (
+        float(loss_order.head(n_top20)["est_waste_dollars"].sum())
+        / max(float(loss_order["est_waste_dollars"].sum()), 1e-9)
+        * 100.0
+    )
+
+    k_cols = st.columns(7, gap="small")
+    k_cols[0].markdown(
+        _bi_kpi_html(
+            "Selected SKU" if active_sku else "Unique Products",
+            active_sku if active_sku else f"{n_unique_skus:,}",
+            f"{n_store_series:,} store-SKU series",
+        ),
+        unsafe_allow_html=True,
+    )
+    k_cols[1].markdown(
+        _bi_kpi_html(
+            "Est. Waste Loss",
+            _fmt_compact(tot_loss_usd, "$"),
+            "Retail $ overstock bleed",
+        ),
+        unsafe_allow_html=True,
+    )
+    k_cols[2].markdown(
+        _bi_kpi_html(
+            "Est. Waste Units",
+            _fmt_compact(tot_waste_u),
+            f"{waste_rate_overall:.2f}% est. exposure",
+        ),
+        unsafe_allow_html=True,
+    )
+    if active_sku:
+        sku_rk = loss_rank_lookup.get(active_sku, 1)
+        sku_tier_txt = str(kpi_prod["price_tier"].iloc[0])
+        k_cols[3].markdown(
+            _bi_kpi_html("Loss Rank", f"#{sku_rk} / {len(loss_order):,}", sku_tier_txt, alt=True),
+            unsafe_allow_html=True,
+        )
+        sku_share_pct = tot_loss_usd / max(float(loss_order["est_waste_dollars"].sum()), 1e-9) * 100.0
+        k_cols[4].markdown(
+            _bi_kpi_html("Catalog Loss Share", f"{sku_share_pct:.2f}%", f"Dept: {kpi_prod['dept_id'].iloc[0]}"),
+            unsafe_allow_html=True,
+        )
+    else:
+        k_cols[3].markdown(
+            _bi_kpi_html(
+                "#1 Loss Product",
+                top1_id,
+                f"{_fmt_compact(top1_loss, '$')} loss (${top1_price:.2f}/u)",
+                alt=True,
+            ),
+            unsafe_allow_html=True,
+        )
+        k_cols[4].markdown(
+            _bi_kpi_html(
+                "Top 20% Pareto",
+                f"{top20_share:.1f}%",
+                f"Top {n_top20:,} SKUs share of $ loss",
+            ),
+            unsafe_allow_html=True,
+        )
+    k_cols[5].markdown(
+        _bi_kpi_html(
+            "Gross Revenue",
+            _fmt_compact(tot_rev_usd, "$"),
+            f"Avg SKU price ${mean_price:.2f}",
+            alt=True,
+        ),
+        unsafe_allow_html=True,
+    )
+    k_cols[6].markdown(
+        _bi_kpi_html(
+            "Zero-Sale Days",
+            f"{zero_pct_overall:.1f}%",
+            "Intermittent demand rate",
+        ),
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("<div style='height:0.75rem;'></div>", unsafe_allow_html=True)
+
+    # -----------------------------------------------------------------------
+    # Row 1: Top 12 Products · Price-Tier Financial Flip · Department $ Loss
+    # -----------------------------------------------------------------------
+    r1_c1, r1_c2, r1_c3 = st.columns([1.30, 1.00, 0.95], gap="medium")
+
+    with r1_c1:
+        with st.container(border=True):
+            sub_note = (
+                "Active SKUs (≥100 sold) · Click bar to inspect SKU"
+                if m_col == "waste_rate_pct"
+                else f"Ranked by {m_label} · Click any SKU bar to inspect"
+            )
+            _bi_chart_header(f"Top 12 Products by {m_label}", sub_note)
+            top12 = prod_ranked.head(12).iloc[::-1].copy()
+            if HAS_PLOTLY and not top12.empty:
+                b_colors = [
+                    "#C96442" if (active_sku in (None, s_id)) else "#E8E6DC"
+                    for s_id in top12["item_id"]
+                ]
+                if m_unit == "$":
+                    txt_vals = [f" {_fmt_compact(float(v), '$')}" for v in top12[m_col]]
+                elif m_unit == "%":
+                    txt_vals = [f" {float(v):.1f}%" for v in top12[m_col]]
+                else:
+                    txt_vals = [f" {_fmt_compact(float(v))}" for v in top12[m_col]]
+
+                fig_top = go.Figure(
+                    go.Bar(
+                        x=top12[m_col],
+                        y=[f"{s}  " for s in top12["item_id"]],
+                        orientation="h",
+                        customdata=np.stack(
+                            [
+                                top12["item_id"],
+                                top12["dept_id"],
+                                top12["avg_price"],
+                                top12["est_waste_dollars"],
+                                top12["est_waste_units"],
+                                top12["units_sold"],
+                                top12["price_tier"],
+                            ],
+                            axis=-1,
+                        ),
+                        text=txt_vals,
+                        textposition="outside",
+                        textfont={"size": 10.5, "color": "#141413"},
+                        cliponaxis=False,
+                        marker={"color": b_colors, "cornerradius": 4},
+                        hovertemplate=(
+                            "<b>%{customdata[0]}</b> (%{customdata[1]} · %{customdata[6]})<br>"
+                            "Avg Unit Price: $%{customdata[2]:.2f}<br>"
+                            "Est. Waste Loss: $%{customdata[3]:,.2f}<br>"
+                            "Est. Waste Units: %{customdata[4]:,.1f} u<br>"
+                            "Units Sold: %{customdata[5]:,.0f} u<extra></extra>"
+                        ),
+                    )
+                )
+                _editorial_plotly_layout(fig_top, height=295, margin={"l": 10, "r": 64, "t": 8, "b": 10})
+                max_x = max(float(top12[m_col].max()), 1e-6)
+                fig_top.update_xaxes(showticklabels=False, showline=False, range=[0, max_x * 1.28])
+                fig_top.update_yaxes(showline=False, tickfont={"size": 10.5, "color": "#141413"})
+                ev_top = st.plotly_chart(
+                    fig_top, theme=None, config=p_cfg, key="pbi_p3_sku_top12", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW
+                )
+                pt_top = _extract_plotly_clicked_point(ev_top)
+                if pt_top and "customdata" in pt_top:
+                    clicked_sku = str(pt_top["customdata"][0])
+                    new_sku = None if active_sku == clicked_sku else clicked_sku
+                    if new_sku != active_sku:
+                        st.session_state["bi_cf_sku"] = new_sku
+                        st.rerun()
+
+    with r1_c2:
+        with st.container(border=True):
+            _bi_chart_header(
+                "Price-Tier Waste Flip (Units vs. $)",
+                "Cheap items dominate units; >$4 SKUs drive $ loss · Click tier",
+            )
+            tier_src = prod_all_tiers.copy()
+            if st.session_state.get("bi_cf_sku_dept"):
+                tier_src = tier_src[tier_src["dept_id"] == st.session_state["bi_cf_sku_dept"]]
+            tier_order = ["Budget (<$2)", "Mid-Tier ($2–$4)", "Premium (>$4)"]
+            tier_short = {"Budget (<$2)": "Budget <$2", "Mid-Tier ($2–$4)": "Mid $2–$4", "Premium (>$4)": "Premium >$4"}
+            tier_df = (
+                tier_src.groupby("price_tier", as_index=False)
+                .agg(
+                    skus=("item_id", "count"),
+                    waste_u=("est_waste_units", "sum"),
+                    waste_usd=("est_waste_dollars", "sum"),
+                )
+            )
+            tier_df["ord"] = tier_df["price_tier"].map(lambda x: tier_order.index(x) if x in tier_order else 9)
+            tier_df = tier_df.sort_values("ord").reset_index(drop=True)
+            tot_tu = max(float(tier_df["waste_u"].sum()), 1e-9)
+            tot_tusd = max(float(tier_df["waste_usd"].sum()), 1e-9)
+            tier_df["u_share"] = tier_df["waste_u"] / tot_tu * 100.0
+            tier_df["usd_share"] = tier_df["waste_usd"] / tot_tusd * 100.0
+            tier_df["short_lbl"] = tier_df["price_tier"].map(lambda x: tier_short.get(x, x))
+
+            if HAS_PLOTLY and not tier_df.empty:
+                act_tier = st.session_state.get("bi_cf_sku_tier")
+                u_cols = ["#4A6B82" if act_tier in (None, t) else "#E8E6DC" for t in tier_df["price_tier"]]
+                d_cols = ["#C96442" if act_tier in (None, t) else "#E8E6DC" for t in tier_df["price_tier"]]
+                fig_tier = go.Figure()
+                fig_tier.add_trace(
+                    go.Bar(
+                        name="Unit Waste Share",
+                        x=tier_df["short_lbl"],
+                        y=tier_df["u_share"],
+                        customdata=np.stack([tier_df["price_tier"], tier_df["waste_u"], tier_df["skus"]], axis=-1),
+                        text=[f"{v:.1f}%" for v in tier_df["u_share"]],
+                        textposition="outside",
+                        textfont={"size": 10, "color": "#4A6B82"},
+                        cliponaxis=False,
+                        marker={"color": u_cols, "cornerradius": 4},
+                        hovertemplate="<b>%{customdata[0]}</b> (%{customdata[2]} SKUs)<br>Unit Waste Share: %{y:.1f}% (%{customdata[1]:,.0f} u)<extra></extra>",
+                    )
+                )
+                fig_tier.add_trace(
+                    go.Bar(
+                        name="Dollar Loss Share ($)",
+                        x=tier_df["short_lbl"],
+                        y=tier_df["usd_share"],
+                        customdata=np.stack([tier_df["price_tier"], tier_df["waste_usd"], tier_df["skus"]], axis=-1),
+                        text=[f"{v:.1f}%" for v in tier_df["usd_share"]],
+                        textposition="outside",
+                        textfont={"size": 10, "color": "#C96442"},
+                        cliponaxis=False,
+                        marker={"color": d_cols, "cornerradius": 4},
+                        hovertemplate="<b>%{customdata[0]}</b> (%{customdata[2]} SKUs)<br>Dollar Loss Share: %{y:.1f}% ($%{customdata[1]:,.0f})<extra></extra>",
+                    )
+                )
+                _editorial_plotly_layout(fig_tier, height=295, margin={"l": 10, "r": 10, "t": 28, "b": 24})
+                fig_tier.update_layout(
+                    barmode="group",
+                    legend={"orientation": "h", "yanchor": "bottom", "y": 1.01, "xanchor": "left", "x": 0.0, "font": {"size": 10.5}},
+                )
+                max_ty = max(float(tier_df[["u_share", "usd_share"]].max().max()), 10.0)
+                fig_tier.update_yaxes(showticklabels=False, showline=False, range=[0, max_ty * 1.26])
+                ev_tier = st.plotly_chart(
+                    fig_tier, theme=None, config=p_cfg, key="pbi_p3_sku_tier", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW
+                )
+                pt_tier = _extract_plotly_clicked_point(ev_tier)
+                if pt_tier and "customdata" in pt_tier:
+                    c_tier = str(pt_tier["customdata"][0])
+                    new_t = None if act_tier == c_tier else c_tier
+                    if new_t != act_tier:
+                        st.session_state["bi_cf_sku_tier"] = new_t
+                        st.rerun()
+
+    with r1_c3:
+        with st.container(border=True):
+            _bi_chart_header(
+                "Department Waste Loss ($)",
+                "Financial overstock bleed · Click bar to cross-filter",
+            )
+            dept_src = prod_slicer.copy()
+            dept_agg = (
+                dept_src.groupby("dept_id", as_index=False)
+                .agg(
+                    skus=("item_id", "count"),
+                    avg_p=("avg_price", "mean"),
+                    waste_u=("est_waste_units", "sum"),
+                    waste_usd=("est_waste_dollars", "sum"),
+                )
+                .sort_values("waste_usd", ascending=True)
+            )
+            tot_d_usd = max(float(dept_agg["waste_usd"].sum()), 1e-9)
+            tot_d_u = max(float(dept_agg["waste_u"].sum()), 1e-9)
+            dept_agg["usd_sh"] = dept_agg["waste_usd"] / tot_d_usd * 100.0
+            dept_agg["u_sh"] = dept_agg["waste_u"] / tot_d_u * 100.0
+
+            if HAS_PLOTLY and not dept_agg.empty:
+                act_d = st.session_state.get("bi_cf_sku_dept")
+                d_bar_cols = [
+                    "#083C35" if (act_d in (None, d_id) and d_id == "FOODS_2")
+                    else ("#788C5D" if (act_d in (None, d_id) and d_id == "FOODS_1")
+                    else ("#C96442" if act_d in (None, d_id) else "#E8E6DC"))
+                    for d_id in dept_agg["dept_id"]
+                ]
+                fig_d = go.Figure(
+                    go.Bar(
+                        x=dept_agg["waste_usd"],
+                        y=[f"{d}  " for d in dept_agg["dept_id"]],
+                        orientation="h",
+                        customdata=np.stack(
+                            [dept_agg["dept_id"], dept_agg["skus"], dept_agg["avg_p"], dept_agg["usd_sh"], dept_agg["u_sh"]],
+                            axis=-1,
+                        ),
+                        text=[f" {_fmt_compact(float(v), '$')} ({s:.0f}%)" for v, s in zip(dept_agg["waste_usd"], dept_agg["usd_sh"])],
+                        textposition="outside",
+                        textfont={"size": 10.5, "color": "#141413"},
+                        cliponaxis=False,
+                        marker={"color": d_bar_cols, "cornerradius": 4},
+                        hovertemplate=(
+                            "<b>%{customdata[0]}</b> (%{customdata[1]} SKUs · Avg $%{customdata[2]:.2f})<br>"
+                            "Est. Waste Loss: $%{x:,.0f} (%{customdata[3]:.1f}% of $ loss)<br>"
+                            "Unit Waste Share: %{customdata[4]:.1f}% of units<extra></extra>"
+                        ),
+                    )
+                )
+                _editorial_plotly_layout(fig_d, height=295, margin={"l": 10, "r": 84, "t": 12, "b": 12})
+                fig_d.update_xaxes(
+                    showticklabels=False,
+                    showline=False,
+                    range=[0, max(float(dept_agg["waste_usd"].max()), 1.0) * 1.42],
+                )
+                fig_d.update_yaxes(showline=False)
+                ev_d = st.plotly_chart(
+                    fig_d, theme=None, config=p_cfg, key="pbi_p3_sku_dept", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW
+                )
+                pt_d = _extract_plotly_clicked_point(ev_d)
+                if pt_d and "customdata" in pt_d:
+                    c_dept = str(pt_d["customdata"][0])
+                    new_d = None if act_d == c_dept else c_dept
+                    if new_d != act_d:
+                        st.session_state["bi_cf_sku_dept"] = new_d
+                        st.rerun()
+
+    st.markdown("<div style='height:0.5rem;'></div>", unsafe_allow_html=True)
+
+    # -----------------------------------------------------------------------
+    # Row 2: Store Breakdown (when 1 SKU selected) OR Pareto Curve · Price vs Loss Bubble Quadrant
+    # -----------------------------------------------------------------------
+    r2_c1, r2_c2 = st.columns([1.12, 1.18], gap="medium")
+
+    with r2_c1:
+        with st.container(border=True):
+            if active_sku:
+                _bi_chart_header(
+                    f"Store-by-Store Waste Breakdown — {active_sku}",
+                    f"Exact branch exposure for {active_sku} across active Walmart stores",
+                )
+                st_sku = (
+                    df_base[df_base["item_id"] == active_sku]
+                    .copy()
+                    .sort_values("est_waste_dollars", ascending=True)
+                )
+                if HAS_PLOTLY and not st_sku.empty:
+                    fig_st = go.Figure(
+                        go.Bar(
+                            x=st_sku["est_waste_dollars"],
+                            y=[f"{s} ({st_id})  " for s, st_id in zip(st_sku["store_id"], st_sku["state_id"])],
+                            orientation="h",
+                            customdata=np.stack(
+                                [
+                                    st_sku["store_id"],
+                                    st_sku["est_waste_units"],
+                                    st_sku["units_sold"],
+                                    st_sku["avg_price"],
+                                    st_sku["zero_days"] / 365.0 * 100.0,
+                                ],
+                                axis=-1,
+                            ),
+                            text=[
+                                f" ${float(d):,.0f} ({float(u):,.0f} u)"
+                                for d, u in zip(st_sku["est_waste_dollars"], st_sku["est_waste_units"])
+                            ],
+                            textposition="outside",
+                            textfont={"size": 10.5, "color": "#141413"},
+                            cliponaxis=False,
+                            marker={"color": "#083C35", "cornerradius": 4},
+                            hovertemplate=(
+                                "<b>Store %{customdata[0]}</b><br>"
+                                "Est. Waste Loss: $%{x:,.2f}<br>"
+                                "Est. Waste Units: %{customdata[1]:,.1f} u<br>"
+                                "Units Sold: %{customdata[2]:,.0f} u @ $%{customdata[3]:.2f}<br>"
+                                "Zero-Sale Days: %{customdata[4]:.1f}%<extra></extra>"
+                            ),
+                        )
+                    )
+                    _editorial_plotly_layout(fig_st, height=280, margin={"l": 10, "r": 92, "t": 10, "b": 14})
+                    fig_st.update_xaxes(
+                        showticklabels=False,
+                        showline=False,
+                        range=[0, max(float(st_sku["est_waste_dollars"].max()), 1.0) * 1.40],
+                    )
+                    fig_st.update_yaxes(showline=False)
+                    st.plotly_chart(fig_st, theme=None, config=p_cfg, key="pbi_p3_sku_stores", **_PLOTLY_WIDTH_KW)
+            else:
+                _bi_chart_header(
+                    "Pareto SKU Financial Loss Concentration",
+                    f"Top 20% of SKUs ({n_top20:,} products) drive {top20_share:.1f}% of total $ waste loss",
+                )
+                par_df = loss_order.copy()
+                par_df["cum_sku_pct"] = (np.arange(1, len(par_df) + 1) / max(len(par_df), 1)) * 100.0
+                par_df["cum_loss_pct"] = (
+                    par_df["est_waste_dollars"].cumsum() / max(float(par_df["est_waste_dollars"].sum()), 1e-9) * 100.0
+                )
+                # Downsample smoothly to <=120 points for crisp rendering
+                step = max(1, len(par_df) // 100)
+                par_pts = par_df.iloc[::step].copy()
+                if par_pts.index[-1] != par_df.index[-1]:
+                    par_pts = pd.concat([par_pts, par_df.iloc[[-1]]], ignore_index=True)
+
+                if HAS_PLOTLY and not par_pts.empty:
+                    fig_par = go.Figure()
+                    fig_par.add_trace(
+                        go.Scatter(
+                            x=[0.0, 100.0],
+                            y=[0.0, 100.0],
+                            mode="lines",
+                            name="Equal Share Baseline",
+                            line={"color": "#CFCBC0", "width": 1.5, "dash": "dash"},
+                            hoverinfo="skip",
+                        )
+                    )
+                    fig_par.add_trace(
+                        go.Scatter(
+                            x=par_pts["cum_sku_pct"],
+                            y=par_pts["cum_loss_pct"],
+                            mode="lines",
+                            name="Cumulative $ Waste Loss",
+                            line={"color": "#C96442", "width": 2.8},
+                            fill="tonexty",
+                            fillcolor="rgba(201, 100, 66, 0.11)",
+                            customdata=np.stack([par_pts["item_id"], par_pts["est_waste_dollars"]], axis=-1),
+                            hovertemplate="Top %{x:.1f}% of SKUs<br>Drive <b>%{y:.1f}%</b> of total $ waste<extra></extra>",
+                        )
+                    )
+                    fig_par.add_trace(
+                        go.Scatter(
+                            x=[20.0],
+                            y=[top20_share],
+                            mode="markers+text",
+                            name="20% Pareto Cutoff",
+                            marker={"color": "#083C35", "size": 9},
+                            text=[f"  Top 20% SKUs → {top20_share:.1f}% of $ Loss"],
+                            textposition="middle right",
+                            textfont={"size": 10.5, "color": "#083C35"},
+                            hovertemplate=f"Top 20% ({n_top20:,} SKUs) = {top20_share:.1f}% of total $ waste<extra></extra>",
+                        )
+                    )
+                    _editorial_plotly_layout(fig_par, height=280, margin={"l": 16, "r": 24, "t": 14, "b": 34})
+                    fig_par.update_layout(showlegend=False)
+                    fig_par.update_xaxes(title_text="% of Ranked Catalog SKUs", ticksuffix="%", range=[0, 103])
+                    fig_par.update_yaxes(title_text="Cumulative % of $ Loss", ticksuffix="%", range=[0, 105], showgrid=True, gridcolor="#F2F0E8")
+                    st.plotly_chart(fig_par, theme=None, config=p_cfg, key="pbi_p3_sku_pareto", **_PLOTLY_WIDTH_KW)
+
+    with r2_c2:
+        with st.container(border=True):
+            _bi_chart_header(
+                "Unit Price ($) vs. Financial Waste Loss ($) — Top 120 Products",
+                "Bubble size = Est. Waste Units · Click any bubble to inspect that product",
+            )
+            bub_df = loss_order.head(120).copy()
+            if active_sku and active_sku not in set(bub_df["item_id"]):
+                extra_row = prod_context[prod_context["item_id"] == active_sku]
+                bub_df = pd.concat([bub_df, extra_row], ignore_index=True)
+
+            if HAS_PLOTLY and not bub_df.empty:
+                dept_palette = {"FOODS_1": "#788C5D", "FOODS_2": "#083C35", "FOODS_3": "#C96442"}
+                max_wu = max(float(bub_df["est_waste_units"].max()), 1.0)
+                fig_bub = go.Figure()
+                for d_name in ["FOODS_3", "FOODS_2", "FOODS_1"]:
+                    sub_b = bub_df[bub_df["dept_id"] == d_name]
+                    if sub_b.empty:
+                        continue
+                    sizes = 9.0 + 22.0 * np.sqrt(sub_b["est_waste_units"].clip(lower=0.0) / max_wu)
+                    opacities = [
+                        0.95 if (active_sku in (None, sid)) else 0.25
+                        for sid in sub_b["item_id"]
+                    ]
+                    line_w = [2.4 if active_sku == sid else 0.8 for sid in sub_b["item_id"]]
+                    line_c = ["#141413" if active_sku == sid else "#FFFFFF" for sid in sub_b["item_id"]]
+                    fig_bub.add_trace(
+                        go.Scatter(
+                            name=d_name,
+                            x=sub_b["avg_price"],
+                            y=sub_b["est_waste_dollars"],
+                            mode="markers",
+                            customdata=np.stack(
+                                [
+                                    sub_b["item_id"],
+                                    sub_b["dept_id"],
+                                    sub_b["est_waste_units"],
+                                    sub_b["units_sold"],
+                                    sub_b["waste_rate_pct"],
+                                    sub_b["velocity_profile"],
+                                ],
+                                axis=-1,
+                            ),
+                            marker={
+                                "size": sizes,
+                                "color": dept_palette.get(d_name, "#C96442"),
+                                "opacity": opacities,
+                                "line": {"width": line_w, "color": line_c},
+                            },
+                            hovertemplate=(
+                                "<b>%{customdata[0]}</b> (%{customdata[1]})<br>"
+                                "Avg Price: $%{x:.2f} · Profile: %{customdata[5]}<br>"
+                                "Est. Waste Loss: <b>$%{y:,.2f}</b><br>"
+                                "Est. Waste Units: %{customdata[2]:,.1f} u (%{customdata[4]:.2f}% rate)<br>"
+                                "Units Sold: %{customdata[3]:,.0f} u<extra></extra>"
+                            ),
+                        )
+                    )
+                _editorial_plotly_layout(fig_bub, height=280, margin={"l": 18, "r": 18, "t": 26, "b": 34})
+                fig_bub.update_layout(
+                    legend={"orientation": "h", "yanchor": "bottom", "y": 1.01, "xanchor": "left", "x": 0.0, "font": {"size": 10.5}},
+                )
+                fig_bub.update_xaxes(title_text="Average Retail Unit Price ($)", tickprefix="$", showgrid=True, gridcolor="#F2F0E8")
+                fig_bub.update_yaxes(title_text="Est. Waste Loss ($)", tickprefix="$", showgrid=True, gridcolor="#F2F0E8")
+                ev_bub = st.plotly_chart(
+                    fig_bub, theme=None, config=p_cfg, key="pbi_p3_sku_bubble", **_PLOTLY_WIDTH_KW, **_PLOTLY_SELECT_KW
+                )
+                pt_bub = _extract_plotly_clicked_point(ev_bub)
+                if pt_bub and "customdata" in pt_bub:
+                    b_sku = str(pt_bub["customdata"][0])
+                    new_bsku = None if active_sku == b_sku else b_sku
+                    if new_bsku != active_sku:
+                        st.session_state["bi_cf_sku"] = new_bsku
+                        st.rerun()
+
+    st.markdown("<div style='height:0.5rem;'></div>", unsafe_allow_html=True)
+
+    # -----------------------------------------------------------------------
+    # Row 3: Clear Formatted Product Loss Audit Table
+    # -----------------------------------------------------------------------
+    with st.container(border=True):
+        if active_sku:
+            _bi_chart_header(
+                f"Store-Level Audit Table for {active_sku}",
+                "Complete branch-by-branch unit sales, average retail price, overstock waste units, and financial loss ($)",
+            )
+            tbl_raw = (
+                df_base[df_base["item_id"] == active_sku]
+                .copy()
+                .sort_values("est_waste_dollars", ascending=False)
+                .reset_index(drop=True)
+            )
+            tbl_raw["waste_rate_pct"] = (
+                tbl_raw["est_waste_units"] / (tbl_raw["units_sold"] + tbl_raw["est_waste_units"]).clip(lower=1e-9) * 100.0
+            )
+            tbl_raw["zero_pct"] = tbl_raw["zero_days"] / 365.0 * 100.0
+            disp_df = pd.DataFrame(
+                {
+                    "Store": tbl_raw["store_id"],
+                    "State": tbl_raw["state_id"],
+                    "Product SKU": tbl_raw["item_id"],
+                    "Department": tbl_raw["dept_id"],
+                    "Avg Price ($)": tbl_raw["avg_price"].map(lambda v: f"${v:.2f}"),
+                    "Est. Waste Loss ($)": tbl_raw["est_waste_dollars"].map(lambda v: f"${v:,.2f}"),
+                    "Est. Waste Units": tbl_raw["est_waste_units"].map(lambda v: f"{v:,.1f}"),
+                    "Waste Rate (%)": tbl_raw["waste_rate_pct"].map(lambda v: f"{v:.2f}%"),
+                    "Units Sold": tbl_raw["units_sold"].map(lambda v: f"{int(v):,}"),
+                    "Gross Revenue ($)": tbl_raw["revenue"].map(lambda v: f"${v:,.2f}"),
+                    "Zero-Sale Days (%)": tbl_raw["zero_pct"].map(lambda v: f"{v:.1f}%"),
+                }
+            )
+            export_df = tbl_raw
+        else:
+            _bi_chart_header(
+                f"Top 50 Products Audit Table (Ranked by {m_label})",
+                "Anonymized Walmart M5 SKU IDs decoded with Department, Price Tier, Velocity Profile, Unit Waste, and Dollar Loss ($)",
+            )
+            top50 = prod_ranked.head(50).copy()
+            disp_df = pd.DataFrame(
+                {
+                    "Rank": np.arange(1, len(top50) + 1),
+                    "Product SKU": top50["item_id"],
+                    "Department": top50["dept_id"],
+                    "Price Tier": top50["price_tier"],
+                    "Velocity Profile": top50["velocity_profile"],
+                    "Avg Price ($)": top50["avg_price"].map(lambda v: f"${v:.2f}"),
+                    "Est. Waste Loss ($)": top50["est_waste_dollars"].map(lambda v: f"${v:,.2f}"),
+                    "Est. Waste Units": top50["est_waste_units"].map(lambda v: f"{v:,.1f}"),
+                    "Waste Rate (%)": top50["waste_rate_pct"].map(lambda v: f"{v:.2f}%"),
+                    "Units Sold": top50["units_sold"].map(lambda v: f"{int(v):,}"),
+                    "Gross Revenue ($)": top50["revenue"].map(lambda v: f"${v:,.2f}"),
+                    "Zero-Sale Days (%)": top50["zero_pct"].map(lambda v: f"{v:.1f}%"),
+                }
+            )
+            export_df = prod_ranked
+
+        st.dataframe(disp_df, hide_index=True, height=275, **_DF_WIDTH_KW)
+
+    # Dynamic Product Insights Takeaways + CSV Download
+    top_u_row = prod_context.sort_values("est_waste_units", ascending=False).iloc[0]
+    if active_sku:
+        st_best = df_base[df_base["item_id"] == active_sku].sort_values("est_waste_dollars", ascending=False).iloc[0]
+        bullets = (
+            f"<li><b>Selected Product ({active_sku})</b>: Ranked <b>#{loss_rank_lookup.get(active_sku, 1)}</b> in financial waste "
+            f"(<b>${tot_loss_usd:,.2f}</b> est. loss across <b>{tot_waste_u:,.1f}</b> wasted units at <b>${mean_price:.2f}/unit</b>).</li>"
+            f"<li><b>Highest-Bleed Branch</b>: Store <b>{st_best['store_id']}</b> ({st_best['state_id']}) accounts for "
+            f"<b>${float(st_best['est_waste_dollars']):,.2f}</b> ({float(st_best['est_waste_units']):,.1f} units) of this SKU's overstock exposure.</li>"
+            f"<li><b>Replenishment Action</b>: Pair <code>LightGBM</code> 7-day lag forecasts with tighter mid-week safety stock on <b>{active_sku}</b>.</li>"
+        )
+    else:
+        bullets = (
+            f"<li><b>#1 Financial Bleeder vs. #1 Unit Mover</b>: <b>{top1_id}</b> (${top1_price:.2f}/u) leads dollar waste loss at "
+            f"<b>${top1_loss:,.2f}</b>, whereas <b>{top_u_row['item_id']}</b> (${float(top_u_row['avg_price']):.2f}/u) leads unit waste at "
+            f"<b>{float(top_u_row['est_waste_units']):,.1f} units</b> (${float(top_u_row['est_waste_dollars']):,.2f}).</li>"
+            f"<li><b>Unit-vs-Dollar Price Flip</b>: Tracking unit waste alone over-prioritizes $0.21 budget staples while masking high-ticket SKUs "
+            f"(e.g., <b>Premium &gt;$4</b> products generate disproportionate dollar loss from a small fraction of unit volume).</li>"
+            f"<li><b>Pareto SKU Targeting</b>: Tightening reorder buffers on the <b>Top 20% ({n_top20:,} SKUs)</b> addresses "
+            f"<b>{top20_share:.1f}%</b> of total modeled financial overstock loss.</li>"
+        )
+
+    with st.container(border=True):
+        c_l, c_r = st.columns([3.1, 1.0], gap="medium")
+        with c_l:
+            _bi_chart_header("Actionable Product & SKU Takeaways", "Live SKU-level insights for the active market, price tier & product selection")
+            st.markdown(
+                f"<ul class='fw-muted' style='padding-left:1.1rem;margin-top:0.25rem;margin-bottom:0.2rem;line-height:1.58;font-size:0.88rem;'>{bullets}</ul>",
+                unsafe_allow_html=True,
+            )
+        with c_r:
+            st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
+            st.download_button(
+                label="Export Filtered SKU Insights (CSV)",
+                data=export_df.to_csv(index=False).encode("utf-8"),
+                file_name="FoodWiseAI_Product_SKU_Insights.csv",
+                mime="text/csv",
+                key="bi_p3_sku_dl_csv",
+            )
+
+
 def render_bi_insights() -> None:
     cube = load_csv_safe(BI_CUBE_PATH)
+    sku_df = load_csv_safe(SKU_INSIGHTS_PATH)
     df_per_cls = load_csv_safe(DL_PER_CLASS_PATH)
 
     for cf_key in (
@@ -2054,6 +2855,9 @@ def render_bi_insights() -> None:
         "bi_cf_month",
         "bi_cf_store",
         "bi_cf_weekday",
+        "bi_cf_sku",
+        "bi_cf_sku_dept",
+        "bi_cf_sku_tier",
         "bi_cf_fruit",
         "bi_cf_dl_model",
         "bi_cf_ml_model",
@@ -2061,7 +2865,7 @@ def render_bi_insights() -> None:
         if cf_key not in st.session_state:
             st.session_state[cf_key] = None
 
-    top_l, top_r = st.columns([1.48, 1.05], gap="medium")
+    top_l, top_r = st.columns([1.22, 1.32], gap="medium")
     with top_l:
         st.markdown(
             """
@@ -2069,7 +2873,7 @@ def render_bi_insights() -> None:
                 <div>
                     <div class="fw-bi-banner-title">Retail Food Waste &amp; Demand Intelligence</div>
                     <div class="fw-bi-banner-sub">
-                        3-Page Interactive Executive BI Report (14,370 M5 FOODS SKUs · 10 Stores · 16 Produce Classes) — Synced Slicers &amp; Click-to-Cross-Filter
+                        4-Page Interactive Executive BI Report (1,437 Unique Products · 14,370 Store-SKUs · 10 Stores · 16 Produce Classes) — Synced Slicers &amp; Click-to-Cross-Filter
                     </div>
                 </div>
             </div>
@@ -2082,15 +2886,54 @@ def render_bi_insights() -> None:
             [
                 "1 · Waste & Revenue",
                 "2 · Stores & Calendar",
-                "3 · Vision & AI Models",
+                "3 · Products & SKUs",
+                "4 · Vision & AI",
             ],
             key="bi_report_subpage",
         )
 
     p_cfg = {"displayModeBar": False}
 
-    # Page 3 renders its OWN dedicated Vision & AI Benchmark Slicers + Cross-Filters!
+    # Page 3: Dedicated Product & SKU Waste / Financial Loss Insights
     if bi_page.startswith("3"):
+        sk0, sk1, sk2, sk3, sk4 = st.columns([0.92, 1.22, 1.04, 1.22, 0.96], gap="small")
+        with sk0:
+            sku_state = _slicer_control("State Market", ["All", "CA", "TX", "WI"], key="bi_state")
+        with sk1:
+            sku_dept = _slicer_control("Foods Department", ["All", "FOODS_1", "FOODS_2", "FOODS_3"], key="bi_dept")
+        with sk2:
+            sku_ptier = _slicer_control("Price Tier", ["All", "<$2", "$2–$4", ">$4"], key="bi_sku_ptier")
+        with sk3:
+            sku_metric = _slicer_control(
+                "Rank Products By",
+                ["Loss ($)", "Waste (u)", "Rate (%)", "Revenue ($)"],
+                key="bi_sku_metric",
+            )
+        with sk4:
+            state_stores_map = {
+                "All": ["CA_1", "CA_2", "CA_3", "CA_4", "TX_1", "TX_2", "TX_3", "WI_1", "WI_2", "WI_3"],
+                "CA": ["CA_1", "CA_2", "CA_3", "CA_4"],
+                "TX": ["TX_1", "TX_2", "TX_3"],
+                "WI": ["WI_1", "WI_2", "WI_3"],
+            }
+            valid_stores = ["All Stores"] + state_stores_map.get(sku_state, state_stores_map["All"])
+            if st.session_state.get("bi_sku_store") not in valid_stores:
+                st.session_state["bi_sku_store"] = "All Stores"
+            sku_store = st.selectbox("Store Branch", valid_stores, key="bi_sku_store")
+
+        _render_bi_page_products_sku(
+            sku_df=sku_df,
+            state_sel=sku_state,
+            dept_sel=sku_dept,
+            ptier_sel=sku_ptier,
+            rank_metric_sel=sku_metric,
+            store_sel=sku_store,
+            p_cfg=p_cfg,
+        )
+        return
+
+    # Page 4: Dedicated Vision & AI Model Benchmarks Slicers + Cross-Filters
+    if bi_page.startswith("4"):
         ps0, ps1, ps2, ps3, ps4 = st.columns([0.92, 1.18, 1.05, 1.08, 1.12], gap="small")
         with ps0:
             p3_cond = _slicer_control("Condition", ["All", "Fresh", "Rotten"], key="bi_p3_cond")
@@ -2216,6 +3059,7 @@ def render_bi_insights() -> None:
         _render_bi_page1_overview(flt, flt_all_qtrs, base_flt, quarter_sel, p_cfg)
     else:
         _render_bi_page2_regional_calendar(cube, flt, base_flt, waste_level, state_sel, dept_sel, quarter_sel, p_cfg)
+
 
 # ---------------------------------------------------------------------------
 # Page 2 — Demand Forecasting & Store Replenishment
